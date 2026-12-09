@@ -1,0 +1,325 @@
+# CLAUDE.md — CineMatch & BookMatch
+
+Bu dosya projenin anayasasıdır. Her göreve başlamadan önce baştan sona oku.
+Buradaki bir kuralla çelişen bir şey yapman gerekiyorsa önce dur ve sor.
+
+## 1. Proje özeti
+
+Film (MovieLens) ve kitap (Book-Crossing) için web tabanlı hibrit öneri sistemi.
+- **Film:** İçerik tabanlı (TF-IDF) + işbirlikçi (SVD) hibrit.
+- **Kitap:** İçerik tabanlı + seyreklik filtresinden geçirilmiş işbirlikçi (SVD veya item-based CF).
+- **Yeni kullanıcı:** 3–5 seçimle anında öneri (cold-start, bkz. §6.4).
+- Bitirme projesidir: her sonuç **tekrarlanabilir** ve **açıklanabilir** olmalı.
+
+## 2. Çalışma kuralları (ajan için)
+
+1. **Bir seferde tek faz.** §11'deki sırayı izle. Bir fazın testleri geçmeden sonrakine başlama.
+2. **Her faz kendi `pytest` testleriyle biter.** `pytest -q` tamamen yeşil olmadan faz bitmiş sayılmaz.
+3. **Faz bitince** §11'deki durum tablosunu güncelle ve `docs/decisions.md`'ye aldığın kararları (eşikler, α değeri, kütüphane seçimi) gerekçesiyle yaz.
+4. **Dosya silmeden veya mevcut kodu yeniden yazmadan önce sor.** Taşıma işlemleri `git mv` ile yapılır.
+5. **Tüm rastgelelik `SEED = 42`** ile sabitlenir (`ml/config.py`).
+6. Varsayım yapman gerekirse koda `# VARSAYIM:` yorumu ekle ve faz sonunda kullanıcıya listele.
+7. Sayısal sonuç uydurma. Metrikler sadece `ml/evaluate.py` çıktısından raporlanır.
+
+## 3. Klasör yapısı
+
+```
+cinematch-bookmatch/
+├── CLAUDE.md
+├── README.md
+├── Makefile                  # Tek komutla kurulum/eğitim/çalıştırma (Faz 0)
+├── requirements.txt          # Sürümler sabitlenmiş (==)
+├── .env.example              # TMDB_API_KEY=... (gerçek .env asla commit edilmez)
+├── data/
+│   ├── raw/                  # Ham CSV'ler — SALT OKUNUR, .gitignore'da
+│   ├── external/             # TMDB/OpenLibrary önbelleği (json), .gitignore'da
+│   └── processed/
+│       ├── movies/           # Temiz veri + model artefaktları (§6.6)
+│       └── books/
+├── ml/
+│   ├── config.py             # SEED, yollar, eşikler, hiperparametreler — tek kaynak
+│   ├── preprocess_movies.py
+│   ├── preprocess_books.py
+│   ├── enrich.py             # TMDB özet/poster, OpenLibrary konu/kapak (offline, önbellekli)
+│   ├── train_movies.py
+│   ├── train_books.py
+│   ├── scoring.py            # Normalizasyon, hibrit skor, fold-in — backend de BUNU import eder
+│   └── evaluate.py
+├── backend/
+│   ├── main.py               # FastAPI, lifespan'de artefakt yükleme
+│   ├── schemas.py            # Pydantic modelleri
+│   ├── recommender.py        # Yüklü modeller üzerinden öneri (ml.scoring kullanır)
+│   ├── search.py             # Normalize + bulanık arama
+│   └── database.py           # SQLite
+├── frontend/                 # Vite + React + Tailwind
+├── tests/
+│   ├── test_preprocess.py
+│   ├── test_scoring.py
+│   ├── test_evaluate.py
+│   └── test_api.py
+├── reports/
+│   └── metrics.json          # evaluate.py çıktısı
+├── docs/
+│   └── decisions.md
+└── legacy/                   # Eski src/ kodu taşınana kadar burada referans olarak durur
+```
+
+**Tek kaynak kuralı:** Skorlama mantığı yalnızca `ml/scoring.py` içinde yazılır.
+Backend ve `evaluate.py` aynı fonksiyonları çağırır. Değerlendirilen model ile sunulan model aynı kalmalıdır.
+
+## 4. Ortam ve komutlar
+
+- **Python 3.11** (sabit). `scikit-surprise` yeni Python ve NumPy 2 ile derleme sorunu çıkarabilir.
+  Kurulamazsa SVD'yi `ml/scoring.py` içinde bias'lı basit bir SGD matris ayrışımı olarak yaz
+  ve bunu `docs/decisions.md`'ye not et. Kütüphane yerine kendi SVD'ni yazmak kabul edilebilir.
+- Ana bağımlılıklar: `pandas`, `numpy`, `scipy`, `scikit-learn`, `joblib`, `pyarrow`,
+  `fastapi`, `uvicorn`, `pydantic>=2`, `rapidfuzz`, `httpx`, `python-dotenv`, `pytest`.
+
+```bash
+make setup            # venv + pip install -r requirements.txt
+make preprocess       # python -m ml.preprocess_movies && python -m ml.preprocess_books
+make enrich           # python -m ml.enrich   (internet gerekir, önbelleğe yazar; tekrar çalışınca önbellekten okur)
+make train            # python -m ml.train_movies && python -m ml.train_books
+make evaluate         # python -m ml.evaluate  -> reports/metrics.json
+make api              # uvicorn backend.main:app --reload --port 8000
+make web              # cd frontend && npm run dev
+make test             # pytest -q
+```
+
+## 5. Veri sözleşmesi
+
+### 5.1 Ham dosyalar (`data/raw/`)
+> Faz 0'da gerçek dosya adlarını ve sütunları doğrula, bu bölümü gerçeğe göre güncelle.
+
+**MovieLens** — sürüm: `ml-latest-small` (KARAR: kullanıcı farklı sürüm kullanıyorsa burayı değiştir)
+- `movies.csv`: `movieId, title, genres` (türler `|` ile ayrılır)
+- `ratings.csv`: `userId, movieId, rating (0.5–5.0), timestamp`
+- `tags.csv`: `userId, movieId, tag, timestamp`
+- `links.csv`: `movieId, imdbId, tmdbId`
+
+**Book-Crossing**
+- `BX-Books.csv`: `ISBN, Book-Title, Book-Author, Year-Of-Publication, Publisher, Image-URL-S/M/L`
+- `BX-Book-Ratings.csv`: `User-ID, ISBN, Book-Rating (0–10)`
+- `BX-Users.csv`: `User-ID, Location, Age`
+- Orijinal sürüm `sep=';'`, `encoding='latin-1'` kullanır ve bozuk satırlar içerir.
+  Kaggle sürümü virgülle ayrılmış olabilir. Okumadan önce kontrol et ve bozuk satır sayısını logla.
+
+### 5.2 Temizleme kuralları
+**Film**
+- Başlık normalizasyonu: `"Matrix, The (1999)"` → `display_title="The Matrix"`, `year=1999`.
+  `search_title` = küçük harf, aksansız, noktalama temizlenmiş hali.
+- Türü `(no genres listed)` olan filmler içerik özelliği olarak etiket ve özete dayanır.
+
+**Kitap (kritik)**
+- **Puan 0 = örtük etkileşim, gerçek puan değil.** `explicit = rating > 0` ile ayır.
+  SVD ve değerlendirme **yalnızca açık puanları (1–10)** kullanır.
+  Örtük etkileşimler (0) en fazla popülerlik sayımında kullanılabilir.
+- ISBN normalizasyonu: büyük harf, tire ve boşluk yok, 10/13 hane + `X` kontrolü. Geçersizleri at.
+- **Baskı birleştirme:** Aynı eser farklı ISBN'lerle tekrar eder.
+  `work_id = sha1(normalize(title) + "|" + normalize(author))[:12]`.
+  Puanlar `work_id` düzeyinde birleştirilir. `isbns` listesi saklanır.
+  Kapak için ilk geçerli ISBN kullanılır.
+- HTML entity'lerini çöz (`&amp;` → `&`). `Year-Of-Publication` 0 veya 2026'dan büyükse `NaN` yap.
+
+### 5.3 Seyreklik filtresi (kitap)
+- `MIN_RATINGS_PER_BOOK (N)` ve `MIN_RATINGS_PER_USER (M)` `ml/config.py`'de tanımlanır.
+- **Değerleri tahmin etme, deneyle belirle.** `preprocess_books.py` birkaç (N, M) çifti için
+  kalan kitap ve kullanıcı sayısını ve yoğunluğu (%) tablo olarak yazdırır.
+  Seçilen değer ve gerekçe `docs/decisions.md`'ye yazılır.
+- Filtre yinelemeli uygulanır: kitap filtresi kullanıcı sayılarını değiştirir, sayılar sabitlenene kadar tekrarla.
+- Filtre dışında kalan kitaplar **katalogdan silinmez**. İçerik tabanlı öneride ve aramada yer almaya devam eder,
+  yalnızca işbirlikçi skorları yoktur (`cf_score = None`).
+
+## 6. ML kuralları
+
+### 6.1 Öğe kimliği
+Sistemin her yerinde tek kimlik biçimi kullanılır: **`item_key: str`**
+- Film: `"movie:{movieId}"`, örn. `"movie:2571"`
+- Kitap: `"book:{work_id}"`, örn. `"book:3f9a1c0b7d2e"`
+
+Modeller içeride tamsayı indeks kullanır. Eşleme `item_index.parquet` dosyasında tutulur.
+
+### 6.2 İçerik tabanlı
+- **Film metni:** türler + en sık 20 etiket + TMDB özeti (varsa).
+- **Kitap metni:** başlık + yazar (×2 ağırlık) + yayınevi + OpenLibrary konuları ve açıklaması (varsa).
+- `TfidfVectorizer(min_df=2, max_features=50_000, sublinear_tf=True)` + L2 normalizasyon.
+- **YASAK: Tam N×N kosinüs matrisi üretme veya kaydetme.** (20k öğe × 20k öğe float32 ≈ 1,6 GB.)
+  - Kullanıcı profili → seyrek TF-IDF matrisiyle istek anında çarpılır (`X @ profile`).
+  - "Benzer öğeler" için her öğenin en iyi `TOP_K_NEIGHBORS = 50` komşusu offline hesaplanıp `neighbors.npz` olarak saklanır.
+- **Kullanıcı profili:** Kullanıcının beğendiği öğelerin TF-IDF vektörlerinin puan ağırlıklı ortalaması, ardından L2 normalizasyon.
+  Ağırlık = puan − kullanıcı ortalaması. Negatif ağırlıklar 0'a kırpılır.
+
+### 6.3 İşbirlikçi (SVD)
+- Bias'lı SVD: `r̂_ui = μ + b_u + b_i + p_u·q_i`.
+- Hiperparametreler (`n_factors`, `lr`, `reg`, `n_epochs`) `config.py`'de tutulur.
+  Doğrulama setinde küçük bir ızgara araması yapılır, seçim `decisions.md`'ye yazılır.
+- Kaydedilecekler: `μ`, `b_i`, `Q` (öğe faktörleri), `user_index`, `P` ve `b_u` (değerlendirme için).
+
+### 6.4 Cold-start: fold-in
+Yeni kullanıcı (SVD eğitiminde olmayan) 3–5 öğe seçer veya puanlar:
+1. Seçim puan içermiyorsa "beğendim" varsayılan puanı kullanılır: film 4.5, kitap 9.
+2. Kullanıcı vektörü, öğe faktörleri sabit tutularak ridge regresyonla bulunur:
+   `p_u = (Q_Sᵀ Q_S + λI)⁻¹ Q_Sᵀ (r_S − μ − b_S)`. Burada `S` = kullanıcının puanladığı ve SVD'de olan öğeler.
+3. `S` içinde SVD'de olan öğe sayısı < 2 ise `cf_score` yerine **ağırlıklı popülerlik** kullanılır
+   (IMDB formülü: `v/(v+m)·R + m/(v+m)·C`). Yanıtta `cf_source="popularity"` olarak işaretlenir.
+4. Fold-in `ml/scoring.py` içindedir. Model yeniden eğitilmez.
+
+### 6.5 Skor normalizasyonu ve hibrit (KRİTİK)
+İki skor **toplanmadan önce [0,1] aralığına getirilir**:
+- `cb_score` = kosinüs benzerliği. TF-IDF negatif olmadığı için zaten [0,1] aralığında.
+- `cf_score` = `(r̂ − r_min) / (r_max − r_min)`. Film: 0.5–5.0, kitap: 1–10. Aralık dışına çıkan değerler kırpılır.
+- `hybrid = α·cf_score + (1−α)·cb_score`
+- **α sabit yazılmaz.**
+  - `ALPHA` doğrulama setinde 0.0–1.0 arası 0.1 adımlarla Precision@10'a göre seçilir.
+  - Kullanıcının puan sayısı `n < COLD_START_THRESHOLD (=5)` ise `α_eff = α · n/5`. Az veri varsa içeriğe daha çok güvenilir.
+  - `cf_score is None` ise `α_eff = 0`.
+- **Açıklanabilirlik:** Her öneri için `content_share = (1−α_eff)·cb / hybrid` ve
+  `collab_share = α_eff·cf / hybrid` hesaplanır. Toplamları 1'dir. `hybrid = 0` ise ikisi de 0'dır.
+- Kullanıcının zaten etkileştiği öğeler sonuçtan çıkarılır.
+
+### 6.6 Artefaktlar (`data/processed/{movies|books}/`)
+| Dosya | İçerik |
+|---|---|
+| `items.parquet` | `item_key, display_title, year, genres/author, cover_url, popularity, ...` |
+| `item_index.parquet` | `item_key ↔ int index` |
+| `tfidf_vectorizer.joblib` | Eğitilmiş vektörleyici |
+| `tfidf_matrix.npz` | Seyrek öğe × özellik matrisi |
+| `neighbors.npz` | `indices[n, K]`, `scores[n, K]` |
+| `svd.npz` | `mu, b_i, Q, (P, b_u)` |
+| `meta.json` | Eğitim tarihi, parametreler, veri boyutları, ham veri dosyalarının sha1'i, α |
+
+Backend **sadece bu dosyaları** okur. Ham CSV'ye asla dokunmaz.
+
+## 7. Değerlendirme protokolü (`ml/evaluate.py`)
+
+- **İlgili öğe:** Film `rating ≥ 4.0`, kitap `rating ≥ 7` (yalnızca açık puanlar).
+- **Ayrım:**
+  - Film: kullanıcı bazlı **zamansal** ayrım. Her kullanıcının son %20 puanı test setine gider.
+  - Kitap: zaman damgası olmadığı için kullanıcı bazlı **rastgele** %20 ayrılır (`SEED`).
+  - Train içinden ayrıca %10 doğrulama seti ayrılır. α ve hiperparametre seçimi yalnızca burada yapılır.
+- Testte en az 1 ilgili öğesi olmayan kullanıcılar Precision/Recall ortalamasından çıkarılır. Sayıları raporlanır.
+- **Aday kümesi:** Train'de görülen öğeler hariç tüm katalog.
+- **Karşılaştırılacak modeller (zorunlu):** `popularity`, `content_only`, `svd_only`, `hybrid`.
+- **Senaryolar:**
+  1. `warm`: Normal kullanıcılar.
+  2. `cold_start`: Test kullanıcılarının train geçmişinden yalnızca rastgele 3 ve 5 öğe görülür, fold-in uygulanır.
+- **Metrikler:** `Precision@5/10`, `Recall@5/10`, `NDCG@10`, `catalog_coverage@10`, SVD için `RMSE` ve `MAE`.
+- **Çıktı:** `reports/metrics.json`. Şema:
+  ```json
+  {"generated_at": "...", "seed": 42, "domain": {"movies": {"split": {...},
+    "alpha": 0.6, "warm": {"hybrid": {"precision@10": 0.0, ...}, "popularity": {...}},
+    "cold_start_3": {...}, "cold_start_5": {...}, "rmse": 0.0}}, "books": {...}}
+  ```
+  Ayrıca konsola tez/sunum için okunabilir bir tablo basılır.
+
+## 8. Backend API sözleşmesi
+
+- Artefaktlar FastAPI `lifespan` içinde **bir kez** yüklenir. İstek başına disk veya CSV okuması yapılmaz.
+- CORS: `http://localhost:5173` izinli.
+- Hedef gecikme: geliştirme makinesinde `/recommend/*` için p95 < 200 ms. `tests/test_api.py` içinde ölçülür.
+
+| Metot | Yol | Açıklama |
+|---|---|---|
+| GET | `/health` | Yüklü model sürümleri (`meta.json`'dan) |
+| GET | `/search?q=&type=movie\|book&limit=10` | Normalize edilmiş + `rapidfuzz` bulanık arama |
+| POST | `/recommend/movies` | Hibrit öneri |
+| POST | `/recommend/books` | Hibrit öneri |
+| GET | `/items/{item_key}/similar?k=10` | `neighbors.npz`'den benzer öğeler |
+| POST | `/interact` | Puan veya beğeni kaydı |
+| GET | `/history/{user_id}` | Kullanıcı geçmişi |
+| GET | `/metrics` | `reports/metrics.json` içeriği (jüri modu) |
+| GET | `/get-recommendations` | **Eski uç nokta.** Geçiş süresince yeni uç noktaya yönlendirilir, sonra kaldırılır |
+
+**Öneri isteği / yanıtı (`schemas.py`):**
+```python
+class RecommendRequest(BaseModel):
+    user_id: UUID
+    seed_items: list[SeedItem] = []   # SeedItem(item_key: str, rating: float | None)
+    k: int = Field(10, ge=1, le=50)
+
+class ScoreBreakdown(BaseModel):
+    hybrid: float          # 0–1
+    cb_score: float        # 0–1
+    cf_score: float | None
+    cf_source: Literal["svd", "fold_in", "popularity", "none"]
+    alpha_effective: float
+    content_share: float   # 0–1, collab_share ile toplamı 1
+    collab_share: float
+
+class Recommendation(BaseModel):
+    item_key: str
+    title: str
+    year: int | None
+    subtitle: str          # film: türler, kitap: yazar
+    cover_url: str | None
+    score: ScoreBreakdown
+
+class RecommendResponse(BaseModel):
+    items: list[Recommendation]
+    model_version: str
+    strategy: Literal["warm", "cold_start"]
+```
+`seed_items` boşsa sunucu, `user_id`'nin veritabanındaki etkileşimlerini kullanır.
+
+## 9. Veritabanı (`recommender.db`, SQLite)
+
+```sql
+CREATE TABLE IF NOT EXISTS users (
+  user_id TEXT PRIMARY KEY,              -- frontend'in ürettiği UUID
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS interactions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL REFERENCES users(user_id),
+  item_key TEXT NOT NULL,                -- "movie:..." | "book:..."
+  kind TEXT NOT NULL CHECK (kind IN ('select','rating','like')),
+  rating REAL,                           -- kind='rating' ise dolu
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (user_id, item_key, kind)       -- tekrar puanlamada güncelle (UPSERT)
+);
+CREATE TABLE IF NOT EXISTS searches (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT, query TEXT NOT NULL, item_type TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+```
+- Mevcut `recommender.db` varsa önce yedeğini al (`recommender.db.bak`). Ardından eski arama kayıtlarını `searches` tablosuna taşıyan bir betik yaz.
+- Kimlik doğrulama yoktur. Kullanıcı = tarayıcı `localStorage`'ında saklanan UUID.
+- Canlı etkileşimler modeli anında yeniden eğitmez. Fold-in ile hemen etkili olurlar. Toplu yeniden eğitim manuel olarak (`make train`) yapılır.
+
+## 10. Frontend kuralları
+
+- Vite + React + Tailwind. API adresi `import.meta.env.VITE_API_URL` değişkeninden okunur.
+- **Tema:** Koyu tema (Netflix/Goodreads karışımı). Üstte **Film | Kitap** sekmeleri ve sağ üstte **Geçmişim / Beğendiklerim** paneli bulunur.
+- **Kart:** Kapak, başlık, yıl, tür veya yazar etiketleri, hibrit eşleşme yüzdesi (`hybrid × 100`) ve
+  **İçerik / İşbirlikçi** oranlarını gösteren iki renkli ince bir çubuk.
+- **Akış:** Canlı arama (300 ms debounce) → seçim → 3. seçimden itibaren öneriler otomatik yenilenir → her seçim `/interact` ile kaydedilir.
+- **Kapak yedek zinciri:** `cover_url` → OpenLibrary (`covers.openlibrary.org/b/isbn/{isbn}-M.jpg`) → yerel yer tutucu görsel.
+  Book-Crossing'deki Amazon kapak bağlantılarının çoğu çalışmıyor, bu yüzden boş görsel asla gösterilmez.
+- **Jüri modu:** Ayrı bir sekme. `/metrics` verisinden karşılaştırma tablosu ve grafik, hibrit formülün kısa açıklaması ve cold-start akışının anlatımı yer alır.
+- **Offline demo:** Sunumda internet olmayabilir. `make enrich` ile kapaklar `data/external/covers/` altına indirilir ve backend bunları statik dosya olarak sunar.
+
+## 11. Fazlar ve durum
+
+Sıra dikeydir: önce film uçtan uca çalışır hale gelir, sonra kitap aynı yoldan eklenir.
+
+| Faz | Görev | Bitti sayılma kriteri | Durum |
+|---|---|---|---|
+| 0 | `git init` ve ilk commit. Eski `src/` → `legacy/`. Mevcut davranış için birkaç test. Klasör yapısı, `requirements.txt`, `Makefile`, `.env.example`. Ham CSV sütunlarını doğrulayıp §5.1'i güncelle | `make setup` ve `pytest -q` başarılı. Sütun raporu yazıldı | ☐ |
+| 1a | Film: `preprocess_movies`, `enrich` (TMDB), `train_movies`, `ml/scoring.py` | Artefaktlar §6.6'daki gibi oluştu. `test_scoring.py` normalizasyonu, share toplamının 1 olmasını ve fold-in'i test ediyor | ☐ |
+| 1b | Film değerlendirmesi: 4 model × 2 senaryo, α seçimi | `reports/metrics.json` oluştu. Hibrit sonuç karşılaştırma modelleriyle aynı tabloda | ☐ |
+| 2 | Backend (yalnızca film uç noktaları), SQLite şeması, arama | Swagger'da tüm film uç noktaları 200 dönüyor. p95 < 200 ms testi geçti | ☐ |
+| 3 | Frontend (film sekmesi + geçmiş paneli) | 3 seçimde öneriler güncelleniyor ve DB'ye yazılıyor | ☐ |
+| 4 | Kitap: `preprocess_books` (0 ayrımı, ISBN/work birleştirme, N/M deneyi), `enrich` (OpenLibrary), eğitim, değerlendirme, uç noktalar, arayüz sekmesi | Kitap için 1a–3 kriterlerinin tamamı | ☐ |
+| 5 | Jüri modu, offline demo provası, README | İnternet kapalıyken uçtan uca demo çalışıyor | ☐ |
+
+## 12. Yasaklar
+
+- `data/raw/` altındaki dosyaları değiştirmek veya silmek.
+- Tam N×N benzerlik matrisi üretmek veya kaydetmek.
+- Kitap SVD'sine veya değerlendirmesine 0 puanlarını katmak.
+- Normalize edilmemiş skorları toplamak.
+- Backend'de ham CSV okumak ya da istek sırasında model eğitmek veya dış API çağırmak.
+- Test setinde α veya hiperparametre ayarlamak.
+- `.env`, `data/raw`, `data/external`, `*.db` dosyalarını commit etmek.
+- Skorlama mantığını `ml/scoring.py` dışında ikinci kez yazmak.
