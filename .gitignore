@@ -1,0 +1,29 @@
+# Ortam
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# Gizli bilgiler (CLAUDE.md §12)
+.env
+
+# Veri: ham ve dış önbellek asla commit edilmez
+data/raw/
+data/external/
+
+# Model artefaktları büyük olabilir; yeniden üretilebilir
+data/processed/*/*
+!data/processed/*/.gitkeep
+
+# Veritabanı
+*.db
+*.db.bak
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.vscode/
+.idea/

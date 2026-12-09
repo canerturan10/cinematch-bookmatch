@@ -27,7 +27,7 @@ Film (MovieLens) ve kitap (Book-Crossing) için web tabanlı hibrit öneri siste
 cinematch-bookmatch/
 ├── CLAUDE.md
 ├── README.md
-├── Makefile                  # Tek komutla kurulum/eğitim/çalıştırma (Faz 0)
+├── tasks.ps1                 # Tek komutla kurulum/eğitim/çalıştırma (Makefile yerine, Windows)
 ├── requirements.txt          # Sürümler sabitlenmiş (==)
 ├── .env.example              # TMDB_API_KEY=... (gerçek .env asla commit edilmez)
 ├── data/
@@ -59,10 +59,10 @@ cinematch-bookmatch/
 │   └── test_api.py
 ├── reports/
 │   └── metrics.json          # evaluate.py çıktısı
-├── docs/
-│   └── decisions.md
-└── legacy/                   # Eski src/ kodu taşınana kadar burada referans olarak durur
+└── docs/
+    └── decisions.md
 ```
+> Eski `src/` kodu, arayüz ve `recommender.db` yoktu; `legacy/` klasörü oluşturulmadı (Faz 0).
 
 **Tek kaynak kuralı:** Skorlama mantığı yalnızca `ml/scoring.py` içinde yazılır.
 Backend ve `evaluate.py` aynı fonksiyonları çağırır. Değerlendirilen model ile sunulan model aynı kalmalıdır.
@@ -73,36 +73,44 @@ Backend ve `evaluate.py` aynı fonksiyonları çağırır. Değerlendirilen mode
   Kurulamazsa SVD'yi `ml/scoring.py` içinde bias'lı basit bir SGD matris ayrışımı olarak yaz
   ve bunu `docs/decisions.md`'ye not et. Kütüphane yerine kendi SVD'ni yazmak kabul edilebilir.
 - Ana bağımlılıklar: `pandas`, `numpy`, `scipy`, `scikit-learn`, `joblib`, `pyarrow`,
-  `fastapi`, `uvicorn`, `pydantic>=2`, `rapidfuzz`, `httpx`, `python-dotenv`, `pytest`.
+  `fastapi`, `uvicorn`, `pydantic>=2`, `rapidfuzz`, `httpx`, `python-dotenv`, `pytest`, `ruff`.
+- Ortam: `.venv` (Miniconda ile `python=3.11`). Makinede `make` olmadığı için komutlar `tasks.ps1` ile çalışır.
 
-```bash
-make setup            # venv + pip install -r requirements.txt
-make preprocess       # python -m ml.preprocess_movies && python -m ml.preprocess_books
-make enrich           # python -m ml.enrich   (internet gerekir, önbelleğe yazar; tekrar çalışınca önbellekten okur)
-make train            # python -m ml.train_movies && python -m ml.train_books
-make evaluate         # python -m ml.evaluate  -> reports/metrics.json
-make api              # uvicorn backend.main:app --reload --port 8000
-make web              # cd frontend && npm run dev
-make test             # pytest -q
+```powershell
+.\tasks.ps1 setup       # .venv + pip install -r requirements.txt
+.\tasks.ps1 inspect     # python -m ml.inspect_raw -> reports/raw_data_report.md
+.\tasks.ps1 preprocess  # python -m ml.preprocess_movies; python -m ml.preprocess_books
+.\tasks.ps1 enrich      # python -m ml.enrich   (internet gerekir, önbelleğe yazar; tekrar çalışınca önbellekten okur)
+.\tasks.ps1 train       # python -m ml.train_movies; python -m ml.train_books
+.\tasks.ps1 evaluate    # python -m ml.evaluate  -> reports/metrics.json
+.\tasks.ps1 api         # uvicorn backend.main:app --reload --port 8000
+.\tasks.ps1 web         # cd frontend; npm run dev
+.\tasks.ps1 test        # pytest -q
+.\tasks.ps1 lint        # ruff check + ruff format --check
 ```
+Belgede geçen `make <hedef>` ifadeleri `.\tasks.ps1 <hedef>` anlamına gelir.
 
 ## 5. Veri sözleşmesi
 
 ### 5.1 Ham dosyalar (`data/raw/`)
-> Faz 0'da gerçek dosya adlarını ve sütunları doğrula, bu bölümü gerçeğe göre güncelle.
+> Faz 0'da doğrulandı (`python -m ml.inspect_raw` → `reports/raw_data_report.md`). Okuma parametreleri
+> `ml/config.py` içindeki `MOVIELENS_READ_KW` / `BOOKCROSSING_READ_KW`'dan alınır; `tests/test_raw_data.py` sabitler.
 
-**MovieLens** — sürüm: `ml-latest-small` (KARAR: kullanıcı farklı sürüm kullanıyorsa burayı değiştir)
-- `movies.csv`: `movieId, title, genres` (türler `|` ile ayrılır)
-- `ratings.csv`: `userId, movieId, rating (0.5–5.0), timestamp`
-- `tags.csv`: `userId, movieId, tag, timestamp`
-- `links.csv`: `movieId, imdbId, tmdbId`
+**MovieLens** — sürüm: `ml-latest-small`, klasör `data/raw/movielens/`, `sep=','`, `encoding='utf-8'`, bozuk satır 0
+- `movies.csv` (9.742 satır): `movieId, title, genres` (türler `|` ile ayrılır)
+- `ratings.csv` (100.836 satır): `userId, movieId, rating (0.5–5.0, 0.5 adımlı), timestamp` — 610 kullanıcı, 9.724 film, yoğunluk %1,7
+- `tags.csv` (3.683 satır): `userId, movieId, tag, timestamp`
+- `links.csv` (9.742 satır): `movieId, imdbId, tmdbId` — 8 filmde `tmdbId` boş
 
-**Book-Crossing**
-- `BX-Books.csv`: `ISBN, Book-Title, Book-Author, Year-Of-Publication, Publisher, Image-URL-S/M/L`
-- `BX-Book-Ratings.csv`: `User-ID, ISBN, Book-Rating (0–10)`
-- `BX-Users.csv`: `User-ID, Location, Age`
-- Orijinal sürüm `sep=';'`, `encoding='latin-1'` kullanır ve bozuk satırlar içerir.
-  Kaggle sürümü virgülle ayrılmış olabilir. Okumadan önce kontrol et ve bozuk satır sayısını logla.
+**Book-Crossing** — temizlenmiş varyant (orijinal BX değil), klasör `data/raw/book-crossing/`,
+`sep=';'`, `encoding='utf-8'`, bozuk satır 0
+- `Books.csv` (271.379 satır): `ISBN, Title, Author, Year, Publisher`. **`Image-URL-*` sütunları yok** → kapaklar
+  yalnızca OpenLibrary'den gelir. `Year=0`: 4.619 satır, `Year>2026`: 11 satır. 288 başlıkta `&amp;` var.
+  1 tekrarlı ISBN. `Author` 1, `Publisher` 2 satırda boş.
+- `Ratings.csv` (1.149.780 satır): `User-ID, ISBN, Rating (0–10)` — 0 (örtük): 716.109 (%62,3),
+  1–10 (açık): 433.671. 118.605 etkileşimin ISBN'i `Books.csv`'de yok.
+- `Users.csv` (278.859 satır): `User-ID, Age` — **`Location` sütunu yok**. `Age` 110.232 satırda boş.
+- ISBN sütunu her zaman `dtype=str` okunmalı (baştaki sıfırlar ve `X`).
 
 ### 5.2 Temizleme kuralları
 **Film**
@@ -119,7 +127,7 @@ make test             # pytest -q
   `work_id = sha1(normalize(title) + "|" + normalize(author))[:12]`.
   Puanlar `work_id` düzeyinde birleştirilir. `isbns` listesi saklanır.
   Kapak için ilk geçerli ISBN kullanılır.
-- HTML entity'lerini çöz (`&amp;` → `&`). `Year-Of-Publication` 0 veya 2026'dan büyükse `NaN` yap.
+- HTML entity'lerini çöz (`&amp;` → `&`). `Year` 0 veya 2026'dan büyükse `NaN` yap.
 
 ### 5.3 Seyreklik filtresi (kitap)
 - `MIN_RATINGS_PER_BOOK (N)` ve `MIN_RATINGS_PER_USER (M)` `ml/config.py`'de tanımlanır.
@@ -148,6 +156,7 @@ Modeller içeride tamsayı indeks kullanır. Eşleme `item_index.parquet` dosyas
   - "Benzer öğeler" için her öğenin en iyi `TOP_K_NEIGHBORS = 50` komşusu offline hesaplanıp `neighbors.npz` olarak saklanır.
 - **Kullanıcı profili:** Kullanıcının beğendiği öğelerin TF-IDF vektörlerinin puan ağırlıklı ortalaması, ardından L2 normalizasyon.
   Ağırlık = puan − kullanıcı ortalaması. Negatif ağırlıklar 0'a kırpılır.
+  Tüm ağırlıklar 0 çıkarsa (ör. bütün seçimler varsayılan "beğendim" puanındaysa) eşit ağırlık kullanılır.
 
 ### 6.3 İşbirlikçi (SVD)
 - Bias'lı SVD: `r̂_ui = μ + b_u + b_i + p_u·q_i`.
@@ -162,6 +171,7 @@ Yeni kullanıcı (SVD eğitiminde olmayan) 3–5 öğe seçer veya puanlar:
    `p_u = (Q_Sᵀ Q_S + λI)⁻¹ Q_Sᵀ (r_S − μ − b_S)`. Burada `S` = kullanıcının puanladığı ve SVD'de olan öğeler.
 3. `S` içinde SVD'de olan öğe sayısı < 2 ise `cf_score` yerine **ağırlıklı popülerlik** kullanılır
    (IMDB formülü: `v/(v+m)·R + m/(v+m)·C`). Yanıtta `cf_source="popularity"` olarak işaretlenir.
+   Bu skor puan ölçeğindedir; §6.5'teki `cf_score` normalizasyonuyla [0,1]'e çekilir.
 4. Fold-in `ml/scoring.py` içindedir. Model yeniden eğitilmez.
 
 ### 6.5 Skor normalizasyonu ve hibrit (KRİTİK)
@@ -172,7 +182,9 @@ Yeni kullanıcı (SVD eğitiminde olmayan) 3–5 öğe seçer veya puanlar:
 - **α sabit yazılmaz.**
   - `ALPHA` doğrulama setinde 0.0–1.0 arası 0.1 adımlarla Precision@10'a göre seçilir.
   - Kullanıcının puan sayısı `n < COLD_START_THRESHOLD (=5)` ise `α_eff = α · n/5`. Az veri varsa içeriğe daha çok güvenilir.
-  - `cf_score is None` ise `α_eff = 0`.
+  - SVD'de olmayan öğelerde (ör. seyreklik filtresi dışındaki kitaplar) `cf_score` yerine normalize
+    ağırlıklı popülerlik kullanılır ve `cf_source="popularity"` olur. Böylece tüm adaylar aynı formülle sıralanır.
+  - Popülerlik de hesaplanamıyorsa (`cf_score is None`) `α_eff = 0`.
 - **Açıklanabilirlik:** Her öneri için `content_share = (1−α_eff)·cb / hybrid` ve
   `collab_share = α_eff·cf / hybrid` hesaplanır. Toplamları 1'dir. `hybrid = 0` ise ikisi de 0'dır.
 - Kullanıcının zaten etkileştiği öğeler sonuçtan çıkarılır.
@@ -228,7 +240,6 @@ Backend **sadece bu dosyaları** okur. Ham CSV'ye asla dokunmaz.
 | POST | `/interact` | Puan veya beğeni kaydı |
 | GET | `/history/{user_id}` | Kullanıcı geçmişi |
 | GET | `/metrics` | `reports/metrics.json` içeriği (jüri modu) |
-| GET | `/get-recommendations` | **Eski uç nokta.** Geçiş süresince yeni uç noktaya yönlendirilir, sonra kaldırılır |
 
 **Öneri isteği / yanıtı (`schemas.py`):**
 ```python
@@ -283,7 +294,7 @@ CREATE TABLE IF NOT EXISTS searches (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 ```
-- Mevcut `recommender.db` varsa önce yedeğini al (`recommender.db.bak`). Ardından eski arama kayıtlarını `searches` tablosuna taşıyan bir betik yaz.
+- Eski `recommender.db` yoktu (Faz 0); veritabanı bu şemayla sıfırdan oluşturulur, taşıma betiği gerekmez.
 - Kimlik doğrulama yoktur. Kullanıcı = tarayıcı `localStorage`'ında saklanan UUID.
 - Canlı etkileşimler modeli anında yeniden eğitmez. Fold-in ile hemen etkili olurlar. Toplu yeniden eğitim manuel olarak (`make train`) yapılır.
 
@@ -295,7 +306,7 @@ CREATE TABLE IF NOT EXISTS searches (
   **İçerik / İşbirlikçi** oranlarını gösteren iki renkli ince bir çubuk.
 - **Akış:** Canlı arama (300 ms debounce) → seçim → 3. seçimden itibaren öneriler otomatik yenilenir → her seçim `/interact` ile kaydedilir.
 - **Kapak yedek zinciri:** `cover_url` → OpenLibrary (`covers.openlibrary.org/b/isbn/{isbn}-M.jpg`) → yerel yer tutucu görsel.
-  Book-Crossing'deki Amazon kapak bağlantılarının çoğu çalışmıyor, bu yüzden boş görsel asla gösterilmez.
+  Kullanılan Book-Crossing varyantında kapak bağlantısı yok; boş görsel asla gösterilmez.
 - **Jüri modu:** Ayrı bir sekme. `/metrics` verisinden karşılaştırma tablosu ve grafik, hibrit formülün kısa açıklaması ve cold-start akışının anlatımı yer alır.
 - **Offline demo:** Sunumda internet olmayabilir. `make enrich` ile kapaklar `data/external/covers/` altına indirilir ve backend bunları statik dosya olarak sunar.
 
@@ -305,7 +316,7 @@ Sıra dikeydir: önce film uçtan uca çalışır hale gelir, sonra kitap aynı 
 
 | Faz | Görev | Bitti sayılma kriteri | Durum |
 |---|---|---|---|
-| 0 | `git init` ve ilk commit. Eski `src/` → `legacy/`. Mevcut davranış için birkaç test. Klasör yapısı, `requirements.txt`, `Makefile`, `.env.example`. Ham CSV sütunlarını doğrulayıp §5.1'i güncelle | `make setup` ve `pytest -q` başarılı. Sütun raporu yazıldı | ☐ |
+| 0 | `git init` ve ilk commit. Klasör yapısı, `requirements.txt`, `tasks.ps1`, `.env.example`. Ham CSV sütunlarını doğrulayıp §5.1'i güncelle, ham veri sözleşmesi testleri | `.\tasks.ps1 setup` ve `pytest -q` başarılı. Sütun raporu (`reports/raw_data_report.md`) yazıldı | ☑ |
 | 1a | Film: `preprocess_movies`, `enrich` (TMDB), `train_movies`, `ml/scoring.py` | Artefaktlar §6.6'daki gibi oluştu. `test_scoring.py` normalizasyonu, share toplamının 1 olmasını ve fold-in'i test ediyor | ☐ |
 | 1b | Film değerlendirmesi: 4 model × 2 senaryo, α seçimi | `reports/metrics.json` oluştu. Hibrit sonuç karşılaştırma modelleriyle aynı tabloda | ☐ |
 | 2 | Backend (yalnızca film uç noktaları), SQLite şeması, arama | Swagger'da tüm film uç noktaları 200 dönüyor. p95 < 200 ms testi geçti | ☐ |
