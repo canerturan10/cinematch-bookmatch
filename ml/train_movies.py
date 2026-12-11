@@ -35,13 +35,16 @@ MAX_EPOCHS = 60
 EPOCH_STEP = 5
 FOLD_IN_GRID = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 1e6]  # 1e6 ≈ kişiselleştirmesiz
 FOLD_IN_SIZES = (3, 5)
+TUNE_SEEDS = (42, 1, 2)
 
 
 def movie_text(items: pd.DataFrame) -> pd.Series:
     """TF-IDF metni: türler + etiketler + TMDB özeti."""
     # "Sci-Fi" -> "SciFi": çok sözcüklü türler tek token kalsın.
+    # Etiketlere de aynısı uygulanır ki "sci-fi" etiketi "SciFi" türüyle aynı token olsun.
     genres = items["genres"].str.replace("-", "", regex=False).str.replace(",", " ", regex=False)
-    return genres + " " + items["tags"] + " " + items["overview"]
+    tags = items["tags"].str.replace("-", "", regex=False)
+    return genres + " " + tags + " " + items["overview"]
 
 
 def build_tfidf(text: pd.Series) -> tuple[TfidfVectorizer, sparse.csr_matrix]:
@@ -109,6 +112,9 @@ def tune() -> None:
     train, val = encode(train_df, users, keys), encode(val_df, users, keys)
     shape = (len(users), len(keys))
 
+    # Süreç havuzunda BLAS iş parçacıkları çakışmasın (çakışınca ~25 kat yavaşlıyor).
+    for var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+        os.environ.setdefault(var, "1")
     grid = [dict(zip(SVD_GRID, v, strict=True)) for v in itertools.product(*SVD_GRID.values())]
     n = len(grid)
     with ProcessPoolExecutor(min(n, max(1, (os.cpu_count() or 2) // 2))) as pool:
@@ -121,8 +127,17 @@ def tune() -> None:
 
     best = {k: table.iloc[0][k] for k in ("n_factors", "lr", "reg", "n_epochs")}
     best |= {"n_factors": int(best["n_factors"]), "n_epochs": int(best["n_epochs"])}
-    model = scoring.svd_fit(*train, *shape, seed=config.SEED, **best)
-    print("\nFold-in λ:")
+    print("\nTohum duyarlılığı (doğrulama RMSE):")
+    for name, params in (("ızgara en iyisi", best), ("config.SVD_PARAMS", config.SVD_PARAMS)):
+        scores = [
+            rmse(scoring.svd_fit(*train, *shape, seed=s, **params).predict(*val[:2]), val[2])
+            for s in TUNE_SEEDS
+        ]
+        print(f"  {name:18} {params} -> " + " ".join(f"{x:.4f}" for x in scores))
+
+    # λ, sunulacak modelin (config.SVD_PARAMS) faktörleri üzerinde seçilir.
+    model = scoring.svd_fit(*train, *shape, seed=config.SEED, **config.SVD_PARAMS)
+    print(f"\nFold-in λ ({config.SVD_PARAMS}):")
     print(tune_fold_in(model, train, val).to_string(index=False))
 
 

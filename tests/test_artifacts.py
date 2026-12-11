@@ -1,5 +1,6 @@
 """Faz 1a: üretilmiş film artefaktları (§6.6). Artefakt yoksa atlanır (git'e girmezler)."""
 
+import hashlib
 import json
 
 import joblib
@@ -57,4 +58,13 @@ def test_meta_matches_config():
     meta = json.loads((D / "meta.json").read_text(encoding="utf-8"))
     assert meta["params"]["svd"] == config.SVD_PARAMS, "config değişti; yeniden eğitin"
     assert meta["params"]["fold_in_lambda"] == config.FOLD_IN_LAMBDA
+    p = meta["params"]
+    assert meta["seed"] == config.SEED
+    assert p["tfidf"] == config.TFIDF_PARAMS
+    assert p["svd_batch_size"] == scoring.SVD_BATCH_SIZE
+    assert p["popularity_m_quantile"] == config.POPULARITY_M_QUANTILE
+    assert p["top_k_neighbors"] == config.TOP_K_NEIGHBORS
     assert set(meta["raw_sha1"]) == set(config.MOVIELENS_FILES.values())
+    for name, digest in meta["raw_sha1"].items():
+        raw = (config.MOVIELENS_RAW / name).read_bytes()
+        assert hashlib.sha1(raw).hexdigest() == digest, f"{name} değişti; yeniden eğitin"

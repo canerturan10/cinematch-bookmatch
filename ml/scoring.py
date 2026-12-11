@@ -99,7 +99,7 @@ def svd_fit(
             np.add.at(m.b_i, i, lr * (err - reg * m.b_i[i]))
             np.add.at(m.P, u, lr * (err[:, None] * qi - reg * pu))
             np.add.at(m.Q, i, lr * (err[:, None] * pu - reg * qi))
-        if not np.isfinite(m.b_i).all() or not np.isfinite(m.Q).all():
+        if not all(np.isfinite(a).all() for a in (m.b_u, m.b_i, m.P, m.Q)):
             raise FloatingPointError("SVD ıraksadı; lr değerini düşürün")
         if on_epoch:
             on_epoch(epoch, m)
@@ -192,6 +192,8 @@ def combine(
     cb: np.ndarray, cf: np.ndarray, cf_source: np.ndarray, alpha_eff: float
 ) -> HybridScores:
     """hybrid = α·cf + (1−α)·cb. Girdiler [0,1]'de olmalı; cf NaN ise o öğede α = 0."""
+    if np.isnan(cb).any():
+        raise ValueError("cb skoru NaN içeriyor")
     for name, s in (("cb", cb), ("cf", cf[~np.isnan(cf)])):
         if len(s) and (s.min() < -_EPS or s.max() > 1 + _EPS):
             raise ValueError(f"{name} skoru normalize edilmemiş: [{s.min()}, {s.max()}]")
@@ -210,6 +212,20 @@ def combine(
         content_share=content / safe,
         collab_share=collab / safe,
     )
+
+
+def dedupe(items, ratings) -> tuple[np.ndarray, np.ndarray]:
+    """Aynı öğe bir kez sayılır; aksi halde tekrarlar fold-in eşiğini ve α·n/5 kuralını aşar.
+
+    VARSAYIM: Bir öğenin birden çok puanı varsa ortalaması alınır. Hangi kaydın (select/rating)
+    öncelikli olduğuna backend karar verir (Faz 2).
+    """
+    items = np.asarray(items, dtype=np.int64)
+    ratings = np.asarray(ratings, dtype=float)
+    uniq, inv = np.unique(items, return_inverse=True)
+    if len(uniq) == len(items):
+        return items, ratings
+    return uniq, np.bincount(inv, weights=ratings) / np.bincount(inv)
 
 
 def score_user(
@@ -232,8 +248,7 @@ def score_user(
     items/ratings: kullanıcının bilinen puanları. popularity: puan ölçeğinde (§6.4).
     svd_user: kullanıcı SVD eğitimindeyse satır indeksi; değilse fold-in uygulanır.
     """
-    items = np.asarray(items, dtype=np.int64)
-    ratings = np.asarray(ratings, dtype=float)
+    items, ratings = dedupe(items, ratings)
     in_svd = svd.item_seen[items]
 
     raw = np.array(popularity, dtype=float)

@@ -40,14 +40,17 @@ Her fazda alınan kararlar ve gerekçeleri. Sayısal sonuçlar yalnızca `ml/eva
 - **SVD:** Kendi uygulamamız, `ml/scoring.py::svd_fit` (kullanıcı onayı). Mini-batch SGD (256), gradyanlar
   batch içinde toplanır. Örnek örnek Python döngüsüne göre çok daha hızlıdır; Faz 4'teki 433 bin kitap
   puanı için de gereklidir.
-- **SVD hiperparametreleri:** `n_factors=100, lr=0.02, reg=0.1, n_epochs=30`. Yalnızca doğrulama setinde
-  seçildi (train 72.115 / doğrulama 8.304 puan; test 20.417 puan kapalı). Doğrulama RMSE 0,8704;
-  yalnızca μ ile taban çizgi 1,0411. `python -m ml.train_movies --tune` ile yeniden üretilir.
-  - Izgaranın en iyisi `n_factors=150, lr=0.01, n_epochs=50` (0,8687). Fark 0,0016 olduğu için
-    daha yalın olan 100 faktör tercih edildi.
-- **Fold-in λ = 2,0.** Doğrulama kullanıcılarının rastgele 3 ve 5 puanıyla seçildi: RMSE 0,9653.
-  Kişiselleştirme kapalıyken (λ→∞) 0,9697. Yani fold-in'in puan tahminine katkısı **küçüktür**.
-  Ölçüm iyimser olabilir: bu kullanıcıların puanları öğe faktörlerinin eğitiminde de vardı.
+- **SVD hiperparametreleri:** `n_factors=150, lr=0.01, reg=0.1, n_epochs=50` — doğrulama ızgarasının
+  en iyisi (36 ayar × 5'er epoch adımı). Train 72.115 / doğrulama 8.304 puan; test 20.417 puan kapalı.
+  Doğrulama RMSE 0,8687; yalnızca μ ile taban çizgi 1,0411. Tümü `python -m ml.train_movies --tune` ile
+  yeniden üretilir.
+  - Tohum duyarlılığı (SEED 42 / 1 / 2): 150 faktör 0,8687 / 0,8716 / 0,8702; 100 faktör
+    (`lr=0.02, n_epochs=30`) 0,8704 / 0,8759 / 0,8745. Fark her tohumda aynı yönde olduğu için
+    ilk taslaktaki "daha yalın model" tercihi geri alındı (ml-denetci bulgusu).
+  - 150, ızgaranın üst sınırı. Daha büyük faktör sayısı denenmedi; kazanç azalıyor (100→150: ≈0,002–0,004).
+- **Fold-in λ:** seçilen SVD modelinin faktörleri üzerinde, doğrulama kullanıcılarının rastgele 3 ve 5
+  train puanıyla seçilir. **λ = 2,0** → RMSE 0,9656; kişiselleştirme kapalıyken (λ→∞) 0,9697. Fark küçüktür;
+  ölçüm iyimser olabilir, çünkü bu kullanıcıların puanları öğe faktörlerinin eğitiminde de vardı.
   Sıralamadaki asıl etki Faz 1b'de cold-start senaryosunda ölçülecek.
 - **Doğrulama ayrımı (VARSAYIM):** §7 filmde doğrulamanın biçimini söylemiyor; kullanıcı bazlı zamansal
   ayrıldı (train'in son %10'u). Ayrım `ml/splits.py`'de; Faz 1b aynı fonksiyonu kullanacak.
@@ -60,3 +63,19 @@ Her fazda alınan kararlar ve gerekçeleri. Sayısal sonuçlar yalnızca `ml/eva
 - **Faz 1b için gözlem:** `cb_score` ve `cf_score` ikisi de [0,1]'de ama dağılımları çok farklı
   (örnek bir cold-start kullanıcısında ortalama cb 0,04, cf 0,65). Küçük α değerlerinde bile CF payı
   yüksek çıkıyor; arayüzdeki eşleşme yüzdesi de düşük görünebilir. Formül (§6.5) değiştirilmedi.
+- **Tekrarlı öğeler (VARSAYIM):** `score_user` aynı öğeyi bir kez sayar (`scoring.dedupe`), birden çok
+  puan varsa ortalamasını alır. Aksi halde `['movie:2571']×3` fold-in eşiğini ve α·n/5 kuralını aşıyordu.
+- **Etiket metni:** Etiketlerdeki tire de kaldırılır ("sci-fi" → "scifi"), türdeki "Sci-Fi" ile aynı token olsun.
+
+### ml-denetci kapanış denetimi — Faz 1b'ye devredilenler
+- **Etiket sızıntısı (KRİTİK):** `items.tags` tüm `tags.csv`'den, zaman filtresi olmadan üretiliyor.
+  3.683 etiket satırının 815'i bir test (kullanıcı, film) çiftine ait. Sunulan model için sorun değil,
+  ama `evaluate.py` TF-IDF'i **yalnızca train kesim zamanından önceki etiketlerle** yeniden kurmalı;
+  aksi halde `content_only` ve `hybrid` metrikleri şişer.
+- **RMSE:** `evaluate.py`, `train_movies.rmse`'yi (kırpılmış) kullanmalı; ikinci kez yazılmamalı.
+- **Geçmişi olmayan kullanıcı (n=0):** hybrid her yerde 0, `top_k` katalog sırasını döndürür. Backend
+  (Faz 2) bu durumda popülerlik listesi göstermeli.
+- **TF-IDF durak kelimeleri:** "the/and/of" ağırlığın %12,9'unu taşıyor. §6.2 `stop_words` belirtmiyor;
+  α seçimiyle birlikte Faz 1b'de doğrulama setinde denenebilir (kullanıcı kararı).
+- **Düşük puanlı profil:** Kullanıcı tüm seçimlerine aynı düşük puanı verirse §6.2'deki eşit ağırlık
+  kuralı profili sevilmeyen filmlerden kurar. Kullanıcı kararı bekliyor.

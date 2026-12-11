@@ -72,7 +72,7 @@ MIN_RATINGS_PER_BOOK = None
 MIN_RATINGS_PER_USER = None
 
 # --- SVD (§6.3) — film; doğrulama setinde seçildi (docs/decisions.md, Faz 1a) ---
-SVD_PARAMS = {"n_factors": 100, "lr": 0.02, "reg": 0.1, "n_epochs": 30}
+SVD_PARAMS = {"n_factors": 150, "lr": 0.01, "reg": 0.1, "n_epochs": 50}
 FOLD_IN_LAMBDA = 2.0
 
 # --- Değerlendirme (§7) ------------------------------------------------------

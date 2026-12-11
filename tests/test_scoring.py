@@ -196,6 +196,47 @@ def test_all_scores_in_unit_interval(X, svd):
         assert a.min() >= 0 and a.max() <= 1
 
 
+def test_cold_start_alpha_scales_with_n(X, svd):
+    """§6.5: n < 5 ise α_eff = α·n/5 — score_user bunu gerçekten uyguluyor mu?"""
+    for n in (3, 4, 5, 6):
+        s = _score(X, svd, range(n), [4.0 + 0.1 * k for k in range(n)], alpha=0.6)
+        has_cf = ~np.isnan(s.cf_score)
+        np.testing.assert_allclose(s.alpha_effective[has_cf], 0.6 * min(n / 5, 1))
+        cf = np.nan_to_num(s.cf_score)
+        expected = s.alpha_effective * cf + (1 - s.alpha_effective) * s.cb_score
+        np.testing.assert_allclose(s.hybrid, expected)
+
+
+def test_fold_in_scores_match_formula(X, svd):
+    items, r = np.array([0, 1, 2, 3]), np.array([5.0, 4.0, 1.0, 3.5])
+    s = _score(X, svd, items, r)
+    p_u = scoring.fold_in(svd, items, r, 2.0)
+    expected = scoring.normalize_rating(svd.mu + svd.b_i + svd.Q @ p_u, 0.5, 5.0)
+    np.testing.assert_allclose(s.cf_score[:-1], expected[:-1])
+
+
+def test_duplicates_count_once(X, svd):
+    """Aynı öğe 3 kez: |S| = 1 < 2 -> popülerlik, n = 1 -> α_eff = α/5."""
+    s = _score(X, svd, [0, 0, 0], [4.5, 4.5, 4.5])
+    assert set(_sources(s)) == {"popularity"}
+    np.testing.assert_allclose(s.alpha_effective, 0.6 / 5)
+    items, r = scoring.dedupe([2, 0, 2], [5.0, 3.0, 4.0])
+    assert items.tolist() == [0, 2] and r.tolist() == [3.0, 4.5]
+
+
+def test_combine_rejects_nan_content():
+    with pytest.raises(ValueError, match="NaN"):
+        scoring.combine(np.array([np.nan]), np.array([0.5]), np.array([0]), 0.5)
+
+
+def test_svd_regularization_shrinks_factors():
+    kw = FIT_KW | {"n_epochs": 30}
+    weak = scoring.svd_fit(*_ratings(), N_USERS, N_ITEMS, **(kw | {"reg": 0.0}))
+    strong = scoring.svd_fit(*_ratings(), N_USERS, N_ITEMS, **(kw | {"reg": 0.5}))
+    assert np.linalg.norm(strong.Q) < 0.7 * np.linalg.norm(weak.Q)
+    assert np.abs(strong.b_i).sum() < np.abs(weak.b_i).sum()
+
+
 def test_no_history_is_safe(X, svd):
     s = _score(X, svd, [], [])
     assert not np.isnan(s.hybrid).any()
