@@ -55,9 +55,9 @@ try {
             Invoke-Py -m pip install -r requirements.txt
         }
         "inspect"    { Invoke-Py -m ml.inspect_raw }
-        "preprocess" { Invoke-Py -m ml.preprocess_movies; Invoke-Py -m ml.preprocess_books }
+        "preprocess" { Invoke-Py -m ml.preprocess_movies; if (Test-Path "ml\preprocess_books.py") { Invoke-Py -m ml.preprocess_books } }
         "enrich"     { Invoke-Py -m ml.enrich }
-        "train"      { Invoke-Py -m ml.train_movies; Invoke-Py -m ml.train_books }
+        "train"      { Invoke-Py -m ml.train_movies; if (Test-Path "ml\train_books.py") { Invoke-Py -m ml.train_books } }
         "evaluate"   { Invoke-Py -m ml.evaluate }
         "api"        { Invoke-Py -m uvicorn backend.main:app --reload --port 8000 }
         "web"        { Push-Location (Join-Path $Root "frontend"); try { npm run dev } finally { Pop-Location } }

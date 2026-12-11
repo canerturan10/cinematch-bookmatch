@@ -22,6 +22,10 @@ DB_PATH = ROOT / "recommender.db"
 MOVIELENS_RAW = RAW_DIR / "movielens"
 BOOKCROSSING_RAW = RAW_DIR / "book-crossing"
 
+# --- TMDB (§6.2, offline zenginleştirme) ------------------------------------
+TMDB_CACHE = EXTERNAL_DIR / "tmdb"
+TMDB_POSTER_BASE = "https://image.tmdb.org/t/p/w342"
+
 # --- Ham dosya formatları (Faz 0'da doğrulandı, bkz. CLAUDE.md §5.1) -------
 MOVIELENS_FILES = {
     "movies": "movies.csv",
@@ -58,15 +62,18 @@ MOVIE_TOP_TAGS = 20
 # --- Hibrit / cold-start (§6.5) --------------------------------------------
 COLD_START_THRESHOLD = 5
 MIN_SVD_ITEMS_FOR_FOLD_IN = 2
+# VARSAYIM: §6.4'teki IMDB formülünün m değeri belirtilmemiş; öğe başına puan sayısının
+# 0.90 çeyrekliği alınır (yaygın IMDB uygulaması).
+POPULARITY_M_QUANTILE = 0.90
 ALPHA = None  # Faz 1b'de doğrulama setinde seçilir; sabit yazılmaz.
 
 # --- Kitap seyreklik filtresi (§5.3) — Faz 4'te deneyle belirlenir ----------
 MIN_RATINGS_PER_BOOK = None
 MIN_RATINGS_PER_USER = None
 
-# --- SVD (§6.3) — Faz 1a'da ızgara aramasıyla belirlenir -------------------
-SVD_PARAMS = {"n_factors": None, "lr": None, "reg": None, "n_epochs": None}
-FOLD_IN_LAMBDA = None
+# --- SVD (§6.3) — film; doğrulama setinde seçildi (docs/decisions.md, Faz 1a) ---
+SVD_PARAMS = {"n_factors": 100, "lr": 0.02, "reg": 0.1, "n_epochs": 30}
+FOLD_IN_LAMBDA = 2.0
 
 # --- Değerlendirme (§7) ------------------------------------------------------
 TEST_FRACTION = 0.2

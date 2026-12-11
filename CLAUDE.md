@@ -43,6 +43,7 @@ cinematch-bookmatch/
 │   ├── enrich.py             # TMDB özet/poster, OpenLibrary konu/kapak (offline, önbellekli)
 │   ├── train_movies.py
 │   ├── train_books.py
+│   ├── splits.py             # Train/doğrulama/test ayrımı (§7) — train_* ve evaluate ortak kullanır
 │   ├── scoring.py            # Normalizasyon, hibrit skor, fold-in — backend de BUNU import eder
 │   └── evaluate.py
 ├── backend/
@@ -53,7 +54,9 @@ cinematch-bookmatch/
 │   └── database.py           # SQLite
 ├── frontend/                 # Vite + React + Tailwind
 ├── tests/
+│   ├── test_raw_data.py
 │   ├── test_preprocess.py
+│   ├── test_artifacts.py     # Üretilmiş artefaktlar (§6.6)
 │   ├── test_scoring.py
 │   ├── test_evaluate.py
 │   └── test_api.py

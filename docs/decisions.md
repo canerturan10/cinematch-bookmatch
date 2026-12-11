@@ -34,3 +34,29 @@ Her fazda alınan kararlar ve gerekçeleri. Sayısal sonuçlar yalnızca `ml/eva
   olmadan `work_id` üretilemeyeceği için bu satırların nasıl ele alınacağına Faz 4'te karar verilecek.
 - **Eşik / hiperparametre:** Bu fazda seçilmedi. `ALPHA`, `SVD_PARAMS`, `FOLD_IN_LAMBDA`,
   `MIN_RATINGS_PER_BOOK/USER` `ml/config.py`'de `None` olarak duruyor; ilgili fazlarda deneyle belirlenecek.
+
+## Faz 1a — Film verisi ve modeller (2026-12-11)
+
+- **SVD:** Kendi uygulamamız, `ml/scoring.py::svd_fit` (kullanıcı onayı). Mini-batch SGD (256), gradyanlar
+  batch içinde toplanır. Örnek örnek Python döngüsüne göre çok daha hızlıdır; Faz 4'teki 433 bin kitap
+  puanı için de gereklidir.
+- **SVD hiperparametreleri:** `n_factors=100, lr=0.02, reg=0.1, n_epochs=30`. Yalnızca doğrulama setinde
+  seçildi (train 72.115 / doğrulama 8.304 puan; test 20.417 puan kapalı). Doğrulama RMSE 0,8704;
+  yalnızca μ ile taban çizgi 1,0411. `python -m ml.train_movies --tune` ile yeniden üretilir.
+  - Izgaranın en iyisi `n_factors=150, lr=0.01, n_epochs=50` (0,8687). Fark 0,0016 olduğu için
+    daha yalın olan 100 faktör tercih edildi.
+- **Fold-in λ = 2,0.** Doğrulama kullanıcılarının rastgele 3 ve 5 puanıyla seçildi: RMSE 0,9653.
+  Kişiselleştirme kapalıyken (λ→∞) 0,9697. Yani fold-in'in puan tahminine katkısı **küçüktür**.
+  Ölçüm iyimser olabilir: bu kullanıcıların puanları öğe faktörlerinin eğitiminde de vardı.
+  Sıralamadaki asıl etki Faz 1b'de cold-start senaryosunda ölçülecek.
+- **Doğrulama ayrımı (VARSAYIM):** §7 filmde doğrulamanın biçimini söylemiyor; kullanıcı bazlı zamansal
+  ayrıldı (train'in son %10'u). Ayrım `ml/splits.py`'de; Faz 1b aynı fonksiyonu kullanacak.
+- **Popülerlik m (VARSAYIM):** IMDB formülündeki `m`, öğe başına puan sayısının 0,90 çeyrekliği.
+- **Sunulan model** tüm puanlarla eğitilir. Değerlendirme (Faz 1b) SVD'yi ve popülerliği yalnızca train
+  ile yeniden hesaplamalıdır; `items.parquet`'teki `popularity` sütunu orada **kullanılamaz** (sızıntı).
+- **TMDB:** İngilizce (`en-US`) özetler, etiket ve türlerle aynı dilde olsun diye. Silinmiş `tmdbId`
+  için `imdbId` ile arama yapılır. Anahtar hata mesajlarına yazılmaz.
+  Kapsam: 9.742 filmin 9.722'sinde özet, 9.720'sinde poster var.
+- **Faz 1b için gözlem:** `cb_score` ve `cf_score` ikisi de [0,1]'de ama dağılımları çok farklı
+  (örnek bir cold-start kullanıcısında ortalama cb 0,04, cf 0,65). Küçük α değerlerinde bile CF payı
+  yüksek çıkıyor; arayüzdeki eşleşme yüzdesi de düşük görünebilir. Formül (§6.5) değiştirilmedi.
