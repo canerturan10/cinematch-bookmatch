@@ -280,6 +280,12 @@ class RecommendResponse(BaseModel):
     strategy: Literal["warm", "cold_start"]
 ```
 `seed_items` boşsa sunucu, `user_id`'nin veritabanındaki etkileşimlerini kullanır.
+- **Geçmişi olmayan kullanıcı** (`seed_items` boş ve DB'de etkileşim yok): hibrit her yerde 0 çıkacağı için
+  yanıt ağırlıklı popülerlik sırasıdır. Her öğede `cf_source="popularity"`, `alpha_effective=0`,
+  `strategy="cold_start"`. Skorlar yine `ml/scoring.py` fonksiyonlarıyla üretilir.
+- **Aynı öğe için birden çok kayıt:** `kind='rating'` varsa o puan kullanılır; yalnızca `select`/`like` varsa
+  "beğendim" varsayılan puanı (film 4.5, kitap 9). Backend her öğeyi `score_user`'a tek kez verir;
+  `scoring.dedupe`'daki ortalama yalnızca güvenlik ağıdır.
 
 ## 9. Veritabanı (`recommender.db`, SQLite)
 

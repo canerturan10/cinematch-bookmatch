@@ -134,3 +134,11 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   Doğrulama kısayolu `evaluate.rescore` olarak ayrıldı ve `score_user` ile eşdeğerliği test ediliyor.
   Cold-start fold dışlaması, doğrulamanın test/doğrulama verisini görmemesi, warm aday dışlaması ve
   model saflığı için testler eklendi; her biri kasıtlı bir bozmayı yakalıyor.
+
+## Faz 2 öncesi kararlar (kullanıcı onayı, 2026-12-12)
+
+- **Geçmişi olmayan kullanıcı:** n=0'da α_eff=0 ve içerik profili boş olduğundan hibrit her yerde 0
+  çıkıyor ve `top_k` katalog sırasını döndürüyordu (ml-denetci, Faz 1a). Backend bu durumda ağırlıklı
+  popülerlik sırası döner, `cf_source="popularity"` (CLAUDE.md §8).
+- **Aynı öğeye çok kayıt:** Açık puan (`rating`) önceliklidir; yalnızca seçim/beğeni varsa varsayılan
+  "beğendim" puanı kullanılır. Bu sayede `scoring.dedupe`'daki ortalama varsayımı backend'de devreye girmez.
