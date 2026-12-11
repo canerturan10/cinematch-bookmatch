@@ -131,22 +131,31 @@ def normalize_rating(r: np.ndarray, r_min: float, r_max: float) -> np.ndarray:
 
 
 # --- İçerik tabanlı (§6.2) -----------------------------------------------------
-def user_profile(X: sparse.csr_matrix, items: np.ndarray, ratings: np.ndarray) -> np.ndarray:
-    """Puan ağırlıklı, L2 normalize TF-IDF profili. Ağırlık = max(puan − ortalama, 0)."""
+def user_profile(
+    X: sparse.csr_matrix, items: np.ndarray, ratings: np.ndarray, *, like_min: float
+) -> np.ndarray:
+    """Puan ağırlıklı, L2 normalize TF-IDF profili (§6.2). Ağırlık = max(puan − ortalama, 0).
+
+    Tüm ağırlıklar 0 ise (puanlar eşit) yalnızca `like_min` ve üstü puanlı öğeler eşit ağırlık
+    alır; hiçbiri beğenilmemişse profil boştur (cb = 0). Sevilmeyen öğelerden profil kurulmaz.
+    """
     if len(items) == 0:
         return np.zeros(X.shape[1])
     r = np.asarray(ratings, dtype=float)
     w = np.maximum(r - r.mean(), 0.0)
-    if w.max() < _EPS:  # tüm puanlar aynı -> eşit ağırlık
-        w = np.ones_like(r)
+    if w.max() < _EPS:
+        w = (r >= like_min).astype(float)
     profile = np.asarray(X[items].T @ w).ravel()
     norm = np.linalg.norm(profile)
     return profile / norm if norm > 0 else profile
 
 
-def content_scores(X: sparse.csr_matrix, items: np.ndarray, ratings: np.ndarray) -> np.ndarray:
+def content_scores(
+    X: sparse.csr_matrix, items: np.ndarray, ratings: np.ndarray, *, like_min: float
+) -> np.ndarray:
     """Tüm öğelerin profile kosinüs benzerliği, [0,1]. X satırları L2 normalize olmalı."""
-    return np.clip(np.asarray(X @ user_profile(X, items, ratings)).ravel(), 0.0, 1.0)
+    profile = user_profile(X, items, ratings, like_min=like_min)
+    return np.clip(np.asarray(X @ profile).ravel(), 0.0, 1.0)
 
 
 def top_neighbors(X: sparse.csr_matrix, k: int, chunk: int = 512) -> tuple[np.ndarray, np.ndarray]:
@@ -241,11 +250,13 @@ def score_user(
     fold_in_lambda: float,
     cold_start_threshold: int,
     min_fold_in_items: int,
+    like_min: float,
     svd_user: int | None = None,
 ) -> HybridScores:
     """Bir kullanıcının tüm katalog skorları.
 
     items/ratings: kullanıcının bilinen puanları. popularity: puan ölçeğinde (§6.4).
+    like_min: "beğendim" eşiği (film MOVIE_RELEVANT_MIN, kitap BOOK_RELEVANT_MIN), §6.2.
     svd_user: kullanıcı SVD eğitimindeyse satır indeksi; değilse fold-in uygulanır.
     """
     items, ratings = dedupe(items, ratings)
@@ -264,7 +275,7 @@ def score_user(
         source = np.where(svd.item_seen, code, source)
 
     return combine(
-        content_scores(X, items, ratings),
+        content_scores(X, items, ratings, like_min=like_min),
         normalize_rating(raw, r_min, r_max),
         source,
         effective_alpha(alpha, len(items), cold_start_threshold),

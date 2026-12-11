@@ -159,7 +159,9 @@ Modeller içeride tamsayı indeks kullanır. Eşleme `item_index.parquet` dosyas
   - "Benzer öğeler" için her öğenin en iyi `TOP_K_NEIGHBORS = 50` komşusu offline hesaplanıp `neighbors.npz` olarak saklanır.
 - **Kullanıcı profili:** Kullanıcının beğendiği öğelerin TF-IDF vektörlerinin puan ağırlıklı ortalaması, ardından L2 normalizasyon.
   Ağırlık = puan − kullanıcı ortalaması. Negatif ağırlıklar 0'a kırpılır.
-  Tüm ağırlıklar 0 çıkarsa (ör. bütün seçimler varsayılan "beğendim" puanındaysa) eşit ağırlık kullanılır.
+  Tüm ağırlıklar 0 çıkarsa (ör. bütün seçimler varsayılan "beğendim" puanındaysa) yalnızca "beğendim"
+  eşiğindeki ve üstündeki öğeler (film ≥ 4.0, kitap ≥ 7; §7'deki ilgili öğe eşiği) eşit ağırlık alır.
+  Hiçbiri eşiği geçmiyorsa profil boştur ve `cb_score = 0` olur. Sevilmeyen öğelerden profil kurulmaz.
 
 ### 6.3 İşbirlikçi (SVD)
 - Bias'lı SVD: `r̂_ui = μ + b_u + b_i + p_u·q_i`.
@@ -212,6 +214,10 @@ Backend **sadece bu dosyaları** okur. Ham CSV'ye asla dokunmaz.
   - Film: kullanıcı bazlı **zamansal** ayrım. Her kullanıcının son %20 puanı test setine gider.
   - Kitap: zaman damgası olmadığı için kullanıcı bazlı **rastgele** %20 ayrılır (`SEED`).
   - Train içinden ayrıca %10 doğrulama seti ayrılır. α ve hiperparametre seçimi yalnızca burada yapılır.
+- **Etiket sızıntısı yasak:** Film içerik modeli değerlendirmede yalnızca train kesim zamanından önce
+  yazılmış etiketlerle yeniden kurulur (TF-IDF, komşular). Sunulan modeldeki tüm etiketli `items.tags` kullanılmaz.
+- **TF-IDF durak kelimeleri:** `stop_words=None` ve `"english"` doğrulama setinde α ile birlikte denenir;
+  kazanan `TFIDF_PARAMS`'a yazılır.
 - Testte en az 1 ilgili öğesi olmayan kullanıcılar Precision/Recall ortalamasından çıkarılır. Sayıları raporlanır.
 - **Aday kümesi:** Train'de görülen öğeler hariç tüm katalog.
 - **Karşılaştırılacak modeller (zorunlu):** `popularity`, `content_only`, `svd_only`, `hybrid`.

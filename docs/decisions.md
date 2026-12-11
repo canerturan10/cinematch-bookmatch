@@ -71,11 +71,13 @@ Her fazda alınan kararlar ve gerekçeleri. Sayısal sonuçlar yalnızca `ml/eva
 - **Etiket sızıntısı (KRİTİK):** `items.tags` tüm `tags.csv`'den, zaman filtresi olmadan üretiliyor.
   3.683 etiket satırının 815'i bir test (kullanıcı, film) çiftine ait. Sunulan model için sorun değil,
   ama `evaluate.py` TF-IDF'i **yalnızca train kesim zamanından önceki etiketlerle** yeniden kurmalı;
-  aksi halde `content_only` ve `hybrid` metrikleri şişer.
+  aksi halde `content_only` ve `hybrid` metrikleri şişer. **Kullanıcı onayladı (2026-12-11)**, §7'ye kural eklendi.
 - **RMSE:** `evaluate.py`, `train_movies.rmse`'yi (kırpılmış) kullanmalı; ikinci kez yazılmamalı.
 - **Geçmişi olmayan kullanıcı (n=0):** hybrid her yerde 0, `top_k` katalog sırasını döndürür. Backend
   (Faz 2) bu durumda popülerlik listesi göstermeli.
 - **TF-IDF durak kelimeleri:** "the/and/of" ağırlığın %12,9'unu taşıyor. §6.2 `stop_words` belirtmiyor;
-  α seçimiyle birlikte Faz 1b'de doğrulama setinde denenebilir (kullanıcı kararı).
+  **Kullanıcı onayladı:** Faz 1b'de `None` ve `"english"` doğrulama setinde α ile birlikte denenecek (§7).
 - **Düşük puanlı profil:** Kullanıcı tüm seçimlerine aynı düşük puanı verirse §6.2'deki eşit ağırlık
-  kuralı profili sevilmeyen filmlerden kurar. Kullanıcı kararı bekliyor.
+  kuralı profili sevilmeyen filmlerden kurar. **Kullanıcı onayladı, uygulandı:** eşit ağırlık yalnızca
+  "beğendim" eşiğini (film 4.0, kitap 7 = ilgili öğe eşiği) geçen öğelere verilir; yoksa `cb_score = 0`
+  (`scoring.user_profile(..., like_min=)`, §6.2). Artefaktlar etkilenmez, kural istek anında uygulanır.

@@ -46,6 +46,7 @@ def _score(X, svd, items, ratings, alpha=0.6, **kw):
         fold_in_lambda=2.0,
         cold_start_threshold=5,
         min_fold_in_items=2,
+        like_min=4.0,
         **kw,
     )
 
@@ -244,15 +245,28 @@ def test_no_history_is_safe(X, svd):
 
 # --- İçerik ---------------------------------------------------------------------------
 def test_profile_weights_above_mean_only(X):
-    p = scoring.user_profile(X, np.array([0, 1]), np.array([5.0, 1.0]))
+    p = scoring.user_profile(X, np.array([0, 1]), np.array([5.0, 1.0]), like_min=4.0)
     np.testing.assert_allclose(p, X[0].toarray().ravel(), atol=1e-12)
 
 
-@pytest.mark.parametrize("ratings", [[4.5] * 3, [0.1 + 0.2, 0.3, 0.3]])
+@pytest.mark.parametrize("ratings", [[4.5] * 3, [4.0] * 3, [4.4 + 0.1, 4.5, 4.5]])
 def test_profile_equal_ratings_use_equal_weights(X, ratings):
     expected = X[[0, 1, 2]].toarray().sum(0)
-    p = scoring.user_profile(X, np.array([0, 1, 2]), np.array(ratings))
+    p = scoring.user_profile(X, np.array([0, 1, 2]), np.array(ratings), like_min=4.0)
     np.testing.assert_allclose(p, expected / np.linalg.norm(expected))
+
+
+@pytest.mark.parametrize("ratings", [[1.0] * 3, [3.5] * 3, [0.5]])
+def test_profile_ignores_equal_low_ratings(X, ratings):
+    """Hepsi aynı ve beğendim eşiğinin altında: profil boş, içerik skoru 0."""
+    items = np.arange(len(ratings))
+    assert not scoring.user_profile(X, items, np.array(ratings), like_min=4.0).any()
+    assert not scoring.content_scores(X, items, np.array(ratings), like_min=4.0).any()
+
+
+def test_low_rated_cold_start_has_no_content_share(X, svd):
+    s = _score(X, svd, [0, 1, 2], [1.0, 1.0, 1.0])
+    assert not s.cb_score.any() and not s.content_share.any()
 
 
 def test_top_neighbors_matches_brute_force(X):
