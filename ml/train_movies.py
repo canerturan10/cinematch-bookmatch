@@ -47,8 +47,9 @@ def movie_text(items: pd.DataFrame) -> pd.Series:
     return genres + " " + tags + " " + items["overview"]
 
 
-def build_tfidf(text: pd.Series) -> tuple[TfidfVectorizer, sparse.csr_matrix]:
-    vec = TfidfVectorizer(norm="l2", dtype=np.float32, **config.TFIDF_PARAMS)
+def build_tfidf(text: pd.Series, **overrides) -> tuple[TfidfVectorizer, sparse.csr_matrix]:
+    """config.TFIDF_PARAMS ile; overrides yalnızca doğrulamadaki denemeler içindir (evaluate.py)."""
+    vec = TfidfVectorizer(norm="l2", dtype=np.float32, **(config.TFIDF_PARAMS | overrides))
     return vec, vec.fit_transform(text).tocsr()
 
 

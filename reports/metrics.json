@@ -1,0 +1,361 @@
+{
+  "generated_at": "2026-12-11T21:51:52+00:00",
+  "seed": 42,
+  "domain": {
+    "movies": {
+      "split": {
+        "method": "kullanıcı bazlı zamansal; test son %20, doğrulama kalan train'in son %10'u",
+        "ratings": {
+          "train": 72115,
+          "validation": 8304,
+          "test": 20417
+        },
+        "users": 610,
+        "test_users_evaluated": 593,
+        "test_users_excluded_no_relevant": 17,
+        "validation_users_evaluated": 555,
+        "validation_users_excluded_no_relevant": 55,
+        "relevant_min_rating": 4.0,
+        "cold_start_folds": 5
+      },
+      "alpha": 0.4,
+      "tfidf_stop_words": null,
+      "svd_params": {
+        "n_factors": 150,
+        "lr": 0.01,
+        "reg": 0.1,
+        "n_epochs": 50
+      },
+      "fold_in_lambda": 2.0,
+      "validation": {
+        "selection_metric": "hybrid precision@10 (warm)",
+        "grid": [
+          {
+            "stop_words": null,
+            "alpha": 0.0,
+            "precision@5": 0.005045,
+            "precision@10": 0.003243,
+            "recall@5": 0.008416,
+            "recall@10": 0.010249,
+            "ndcg@10": 0.009495,
+            "catalog_coverage@10": 0.102854
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.1,
+            "precision@5": 0.006486,
+            "precision@10": 0.003784,
+            "recall@5": 0.009589,
+            "recall@10": 0.010881,
+            "ndcg@10": 0.009994,
+            "catalog_coverage@10": 0.101211
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.2,
+            "precision@5": 0.007207,
+            "precision@10": 0.006126,
+            "recall@5": 0.007964,
+            "recall@10": 0.013224,
+            "ndcg@10": 0.011925,
+            "catalog_coverage@10": 0.095258
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.3,
+            "precision@5": 0.009009,
+            "precision@10": 0.006847,
+            "recall@5": 0.009408,
+            "recall@10": 0.014188,
+            "ndcg@10": 0.013602,
+            "catalog_coverage@10": 0.080066
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.4,
+            "precision@5": 0.009009,
+            "precision@10": 0.007928,
+            "recall@5": 0.011163,
+            "recall@10": 0.015211,
+            "ndcg@10": 0.014544,
+            "catalog_coverage@10": 0.066721
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.5,
+            "precision@5": 0.008288,
+            "precision@10": 0.007568,
+            "recall@5": 0.007823,
+            "recall@10": 0.015422,
+            "ndcg@10": 0.013444,
+            "catalog_coverage@10": 0.054506
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.6,
+            "precision@5": 0.005405,
+            "precision@10": 0.006847,
+            "recall@5": 0.004952,
+            "recall@10": 0.01515,
+            "ndcg@10": 0.011406,
+            "catalog_coverage@10": 0.048655
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.7,
+            "precision@5": 0.005405,
+            "precision@10": 0.004865,
+            "recall@5": 0.004966,
+            "recall@10": 0.009221,
+            "ndcg@10": 0.008321,
+            "catalog_coverage@10": 0.044447
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.8,
+            "precision@5": 0.005405,
+            "precision@10": 0.004865,
+            "recall@5": 0.005311,
+            "recall@10": 0.010119,
+            "ndcg@10": 0.007976,
+            "catalog_coverage@10": 0.041573
+          },
+          {
+            "stop_words": null,
+            "alpha": 0.9,
+            "precision@5": 0.004324,
+            "precision@10": 0.003964,
+            "recall@5": 0.003415,
+            "recall@10": 0.006986,
+            "ndcg@10": 0.005652,
+            "catalog_coverage@10": 0.040443
+          },
+          {
+            "stop_words": null,
+            "alpha": 1.0,
+            "precision@5": 0.003604,
+            "precision@10": 0.003604,
+            "recall@5": 0.002341,
+            "recall@10": 0.005485,
+            "ndcg@10": 0.00478,
+            "catalog_coverage@10": 0.035311
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.0,
+            "precision@5": 0.003964,
+            "precision@10": 0.003423,
+            "recall@5": 0.007407,
+            "recall@10": 0.011047,
+            "ndcg@10": 0.009214,
+            "catalog_coverage@10": 0.091562
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.1,
+            "precision@5": 0.003243,
+            "precision@10": 0.004505,
+            "recall@5": 0.006607,
+            "recall@10": 0.015476,
+            "ndcg@10": 0.010375,
+            "catalog_coverage@10": 0.091254
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.2,
+            "precision@5": 0.004324,
+            "precision@10": 0.005946,
+            "recall@5": 0.007457,
+            "recall@10": 0.018089,
+            "ndcg@10": 0.011806,
+            "catalog_coverage@10": 0.088688
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.3,
+            "precision@5": 0.005766,
+            "precision@10": 0.007207,
+            "recall@5": 0.007371,
+            "recall@10": 0.018749,
+            "ndcg@10": 0.013143,
+            "catalog_coverage@10": 0.081811
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.4,
+            "precision@5": 0.00973,
+            "precision@10": 0.007207,
+            "recall@5": 0.012418,
+            "recall@10": 0.01852,
+            "ndcg@10": 0.013877,
+            "catalog_coverage@10": 0.068877
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.5,
+            "precision@5": 0.007568,
+            "precision@10": 0.007027,
+            "recall@5": 0.009698,
+            "recall@10": 0.01616,
+            "ndcg@10": 0.013235,
+            "catalog_coverage@10": 0.056354
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.6,
+            "precision@5": 0.006486,
+            "precision@10": 0.006486,
+            "recall@5": 0.007051,
+            "recall@10": 0.014084,
+            "ndcg@10": 0.012236,
+            "catalog_coverage@10": 0.048142
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.7,
+            "precision@5": 0.005405,
+            "precision@10": 0.005946,
+            "recall@5": 0.006399,
+            "recall@10": 0.011185,
+            "ndcg@10": 0.00997,
+            "catalog_coverage@10": 0.043626
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.8,
+            "precision@5": 0.005405,
+            "precision@10": 0.004685,
+            "recall@5": 0.005061,
+            "recall@10": 0.009223,
+            "ndcg@10": 0.008161,
+            "catalog_coverage@10": 0.040341
+          },
+          {
+            "stop_words": "english",
+            "alpha": 0.9,
+            "precision@5": 0.003964,
+            "precision@10": 0.004505,
+            "recall@5": 0.003115,
+            "recall@10": 0.008404,
+            "ndcg@10": 0.006393,
+            "catalog_coverage@10": 0.03952
+          },
+          {
+            "stop_words": "english",
+            "alpha": 1.0,
+            "precision@5": 0.003604,
+            "precision@10": 0.003604,
+            "recall@5": 0.002341,
+            "recall@10": 0.005485,
+            "ndcg@10": 0.00478,
+            "catalog_coverage@10": 0.035311
+          }
+        ]
+      },
+      "warm": {
+        "popularity": {
+          "precision@5": 0.061046,
+          "precision@10": 0.056998,
+          "recall@5": 0.022135,
+          "recall@10": 0.045533,
+          "ndcg@10": 0.069422,
+          "catalog_coverage@10": 0.006364
+        },
+        "content_only": {
+          "precision@5": 0.007757,
+          "precision@10": 0.006914,
+          "recall@5": 0.004724,
+          "recall@10": 0.008723,
+          "ndcg@10": 0.00992,
+          "catalog_coverage@10": 0.103777
+        },
+        "svd_only": {
+          "precision@5": 0.004722,
+          "precision@10": 0.007589,
+          "recall@5": 0.002575,
+          "recall@10": 0.004947,
+          "ndcg@10": 0.00829,
+          "catalog_coverage@10": 0.036132
+        },
+        "hybrid": {
+          "precision@5": 0.020573,
+          "precision@10": 0.016863,
+          "recall@5": 0.010458,
+          "recall@10": 0.015939,
+          "ndcg@10": 0.021381,
+          "catalog_coverage@10": 0.066516
+        }
+      },
+      "cold_start_3": {
+        "popularity": {
+          "precision@5": 0.062732,
+          "precision@10": 0.052445,
+          "recall@5": 0.024885,
+          "recall@10": 0.0393,
+          "ndcg@10": 0.066351,
+          "catalog_coverage@10": 0.007185
+        },
+        "content_only": {
+          "precision@5": 0.006745,
+          "precision@10": 0.005565,
+          "recall@5": 0.003698,
+          "recall@10": 0.004956,
+          "ndcg@10": 0.007586,
+          "catalog_coverage@10": 0.298809
+        },
+        "svd_only": {
+          "precision@5": 0.004047,
+          "precision@10": 0.003373,
+          "recall@5": 0.001735,
+          "recall@10": 0.00256,
+          "ndcg@10": 0.003513,
+          "catalog_coverage@10": 0.017861
+        },
+        "hybrid": {
+          "precision@5": 0.008769,
+          "precision@10": 0.008938,
+          "recall@5": 0.003758,
+          "recall@10": 0.007319,
+          "ndcg@10": 0.010756,
+          "catalog_coverage@10": 0.235783
+        }
+      },
+      "cold_start_5": {
+        "popularity": {
+          "precision@5": 0.062732,
+          "precision@10": 0.052445,
+          "recall@5": 0.024885,
+          "recall@10": 0.0393,
+          "ndcg@10": 0.066351,
+          "catalog_coverage@10": 0.007185
+        },
+        "content_only": {
+          "precision@5": 0.009106,
+          "precision@10": 0.006745,
+          "recall@5": 0.005061,
+          "recall@10": 0.007134,
+          "ndcg@10": 0.009158,
+          "catalog_coverage@10": 0.296346
+        },
+        "svd_only": {
+          "precision@5": 0.004047,
+          "precision@10": 0.00489,
+          "recall@5": 0.001305,
+          "recall@10": 0.003435,
+          "ndcg@10": 0.004878,
+          "catalog_coverage@10": 0.023609
+        },
+        "hybrid": {
+          "precision@5": 0.011804,
+          "precision@10": 0.008938,
+          "recall@5": 0.006709,
+          "recall@10": 0.009587,
+          "ndcg@10": 0.01227,
+          "catalog_coverage@10": 0.126052
+        }
+      },
+      "rmse": 0.885947,
+      "mae": 0.678569
+    }
+  }
+}

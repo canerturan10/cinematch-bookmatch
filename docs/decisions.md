@@ -81,3 +81,56 @@ Her fazda alınan kararlar ve gerekçeleri. Sayısal sonuçlar yalnızca `ml/eva
   kuralı profili sevilmeyen filmlerden kurar. **Kullanıcı onayladı, uygulandı:** eşit ağırlık yalnızca
   "beğendim" eşiğini (film 4.0, kitap 7 = ilgili öğe eşiği) geçen öğelere verilir; yoksa `cb_score = 0`
   (`scoring.user_profile(..., like_min=)`, §6.2). Artefaktlar etkilenmez, kural istek anında uygulanır.
+
+## Faz 1b — Film değerlendirmesi (2026-12-12)
+
+Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır.
+
+- **Protokol:** Kullanıcı bazlı zamansal ayrım (`ml/splits.py`). Doğrulama adımında modeller yalnızca
+  train ile kurulur; test adımında train+doğrulama ile. Test 593 kullanıcıyla ölçüldü; testte ilgili
+  öğesi (≥ 4.0) olmayan 17 kullanıcı ortalamalardan çıkarıldı. Doğrulamada 555 kullanıcı ölçüldü,
+  doğrulamada ilgili öğesi olmayan 55 kullanıcı çıkarıldı.
+- **Etiket sızıntısı önlemi:** TF-IDF her adımda yeniden kurulur. Kullanıcının son train puanından
+  sonra yazılan ve tutulan (kullanıcı, film) çiftlerine ait etiketler atılır (`evaluate.filter_tags`).
+- **Cold-start:** Zamansal ayrımda her kullanıcı test kullanıcısı olduğu için kullanıcılar 5 gruba
+  bölündü. Her grubun tüm puanları SVD ve popülerlik eğitiminden çıkarıldı; train geçmişinden rastgele
+  3/5 öğe (gerçek puanlarıyla) fold-in'e verildi. Aday kümesi warm ile aynı (tüm train geçmişi hariç).
+  - VARSAYIM yok ama sınırlama: grup kullanıcılarının train dönemi etiketleri içerik metninde kalır.
+- **α = 0,4, stop_words = None.** Doğrulamada 2 × 11 ızgara, hybrid P@10: en iyi 0,0079 (None, 0,4).
+  `"english"` en iyi 0,0072 (α 0,3/0,4). Fark 555 kullanıcıda ~4 isabet; anlamlı değil, eşitlikte
+  ızgaradaki ilk (None) kalırdı. Durak kelimesi kaldırmak bu metrikte kazanç sağlamadı.
+  α için keskin bir tepe yok: 0,3–0,5 arası düz (0,4 ile 0,5 arasındaki fark ~2 isabet). Tezde
+  "α ≈ 0,3–0,5 bandı, 0,4 seçildi" diye raporlanmalı.
+- **Sonuç tablosu (test P@10; warm / cold_start_3 / cold_start_5):**
+  popularity 0,0570 / 0,0524 / 0,0524; content_only 0,0069 / 0,0056 / 0,0067;
+  svd_only 0,0076 / 0,0034 / 0,0049; hybrid 0,0169 / 0,0089 / 0,0089.
+  Warm NDCG@10: popularity 0,0694, content_only 0,0099, svd_only 0,0083, hybrid 0,0214.
+  SVD test RMSE 0,8859, MAE 0,6786.
+  - Sıra senaryoya göre değişir: warm'da svd_only, content_only'yi az farkla geçer; cold-start'ta
+    content_only, svd_only'yi geçer (3 öğeyle fold-in zayıf). Popülerlik cold-start 3 ve 5'te özdeştir,
+    çünkü seçilen öğelerden bağımsızdır.
+  - `svd_only` tam saf değildir: SVD eğitiminde puanı olmayan öğelerde normalize popülerliğe düşer
+    (§6.5). ml-denetci ölçümüne göre warm top-10'un %0,6'sı bu kaynaktan gelir. Tezde
+    "svd_only = SVD + puansız öğelerde popülerlik yedeği" diye belirtilmeli.
+- **Bulgu (kullanıcıya iletildi):** Popülerlik, sıralama metriklerinde diğer üç modeli açık ara geçiyor.
+  Hibrit her senaryoda iki bileşeninden de iyi, ama oran senaryoya göre değişir (P@10): warm'da
+  içeriğin 2,44, SVD'nin 2,22 katı; cold_start_3'te 1,61 ve 2,65; cold_start_5'te 1,33 ve 1,83 katı.
+  Warm'da popülerliğin ~%30'unda kalır.
+  Puan tahmini için eğitilmiş SVD'nin tüm katalog sıralamasında az puanlı öğeleri öne çıkardığı
+  bilinen bir durumdur; katalog kapsamı ise popülerlikte %0,6, hibritte %6,7.
+- **Karar (kullanıcı, 2026-12-12): A — bulgu olarak kabul.** §6.5 formülü değiştirilmedi; popülerlik
+  hibrite eklenmedi. Tezde tartışılacak: hibrit her senaryoda bileşenlerinden iyi (warm'da ≈2,2–2,4
+  kat, cold-start'ta içeriğe göre fark küçülür), popülerlik sıralamada güçlü ama katalog kapsamı çok
+  düşük (warm'da %0,6'ya karşı %6,7).
+
+### ml-denetci kapanış denetimi (Faz 1b)
+- Değerlendirme kodunda sonuçları bozan kusur bulunmadı. evaluate iki kez çalıştırıldı; `generated_at`
+  dışında çıktı birebir aynı. Faz 1a'daki 815 test çifti etiketinden filtre sonrası 0 kalıyor.
+- **Popülerliğin önde olması hata değil:** Test ilgili öğelerinin ortalama sırası SVD ve popülerlikte
+  aynı düzeyde. Fark ilk 10'da açılıyor: SVD'nin top-10 öğelerinin train'de medyan ~7 puanı var,
+  popülerliğin ~170. Puan tahmini için eğitilmiş SVD'nin bilinen az puanlı öğe yanlılığı.
+- Düzeltilenler: decisions.md'deki "cold-start'ta sıra aynı" ve "≈2,2 kat" ifadeleri yanlıştı ya da
+  eksikti; yukarıda düzeltildi. Doğrulamada hariç tutulan kullanıcı sayısı metrics.json'a eklendi.
+  Doğrulama kısayolu `evaluate.rescore` olarak ayrıldı ve `score_user` ile eşdeğerliği test ediliyor.
+  Cold-start fold dışlaması, doğrulamanın test/doğrulama verisini görmemesi, warm aday dışlaması ve
+  model saflığı için testler eklendi; her biri kasıtlı bir bozmayı yakalıyor.

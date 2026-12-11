@@ -55,7 +55,8 @@ MOVIE_RELEVANT_MIN = 4.0
 BOOK_RELEVANT_MIN = 7.0
 
 # --- İçerik tabanlı (§6.2) --------------------------------------------------
-TFIDF_PARAMS = {"min_df": 2, "max_features": 50_000, "sublinear_tf": True}
+# stop_words: Faz 1b'de doğrulamada seçildi (None, "english" denendi; reports/metrics.json).
+TFIDF_PARAMS = {"min_df": 2, "max_features": 50_000, "sublinear_tf": True, "stop_words": None}
 TOP_K_NEIGHBORS = 50
 MOVIE_TOP_TAGS = 20
 
@@ -65,7 +66,9 @@ MIN_SVD_ITEMS_FOR_FOLD_IN = 2
 # VARSAYIM: §6.4'teki IMDB formülünün m değeri belirtilmemiş; öğe başına puan sayısının
 # 0.90 çeyrekliği alınır (yaygın IMDB uygulaması).
 POPULARITY_M_QUANTILE = 0.90
-ALPHA = None  # Faz 1b'de doğrulama setinde seçilir; sabit yazılmaz.
+# Film α'sı: Faz 1b'de doğrulama setinde hybrid P@10'a göre seçildi (python -m ml.evaluate).
+# Elle değiştirilmez; tests/test_evaluate.py metrics.json ile eşleştiğini denetler.
+ALPHA = 0.4
 
 # --- Kitap seyreklik filtresi (§5.3) — Faz 4'te deneyle belirlenir ----------
 MIN_RATINGS_PER_BOOK = None
