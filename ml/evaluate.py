@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 import numpy as np
 import pandas as pd
 from scipy import sparse
+from threadpoolctl import threadpool_limits
 
 from ml import config, scoring
 from ml.enrich import load_cache
@@ -284,7 +285,10 @@ def evaluate_movies() -> dict:
 
 
 def main() -> None:
-    movies = evaluate_movies()
+    # Küçük matris işlemlerinde (fold-in 150×150 çözüm, mini-batch SGD) OpenBLAS'ın çok iş
+    # parçacığı açması hızlandırmıyor, yavaşlatıyor (backend'de 188 ms -> 3 ms; Faz 2).
+    with threadpool_limits(limits=1, user_api="blas"):
+        movies = evaluate_movies()
     report = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "seed": config.SEED,

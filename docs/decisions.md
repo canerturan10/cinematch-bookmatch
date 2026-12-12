@@ -157,8 +157,7 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   sürüyordu. Lifespan'de `threadpoolctl.threadpool_limits(1, "blas")` ile p95 = 12,2 ms
   (HTTP üzerinden, 200 istek, 0–7 tohum). Sıralama 300 vakanın hepsinde aynı; skorlarda en büyük fark 2,2e-16 (kayan nokta). `threadpoolctl` requirements'a
   sabitlendi (önceden sklearn bağımlılığı olarak kuruluydu).
-  - Not: `ml/evaluate.py` de aynı yavaşlığı yaşıyor olabilir (~10 dk sürüyor); Faz 4'te kitap
-    değerlendirmesi öncesi ele alınabilir. Metrikleri değiştirmemesi doğrulanmadan dokunulmadı.
+  - `ml/evaluate.py` aynı düzeltmeyi Faz 4 başında aldı (aşağıya bakın).
 - **Arama:** `make_search_title` ile normalize edilen sorgu, `rapidfuzz.WRatio` ile "başlık + yıl"
   metninde aranır (eşik 60). Sıra: tam eşleşme > başlık öneki > skor > puan sayısı. Her arama
   `searches` tablosuna yazılır (boş sorgu hariç).
@@ -215,4 +214,11 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   Tarayıcıda denendi: Amélie kaldırılınca DB'de yalnızca diğer iki seçim kaldı.
 - **Yarım yıldız — eklenmeyecek:** Arayüz 1–5 tam yıldız olarak kalır (0,5 adımı API'de geçerli).
   Faz 3'teki ilgili `VARSAYIM` bu kararla kapandı.
+
+## Faz 4 başı: `ml/evaluate.py` hızlandırması (2026-12-13, kullanıcı onayıyla)
+
+- `main()` değerlendirmeyi `threadpool_limits(1, "blas")` içinde çalıştırır.
+- Süre: ~10 dk → 3 dk 52 sn. `reports/metrics.json` önceki sürümle karşılaştırıldı: `generated_at`
+  dışında **hiçbir alan değişmedi** (tüm metrikler bit düzeyinde aynı). Dosya bu yüzden yeniden
+  commit edilmedi.
 
