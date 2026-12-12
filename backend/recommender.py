@@ -111,12 +111,16 @@ class MovieRecommender:
                 explicit[index] = float(rating)
         return [(i, explicit.get(i, self.default_like)) for i in order]
 
-    def recommend(self, seeds: list[tuple[int, float]], k: int) -> tuple[list[Scored], str]:
-        """seeds: (öğe indeksi, puan), her öğe bir kez. Dönen: (öneriler, strateji)."""
+    def recommend(
+        self, seeds: list[tuple[int, float]], k: int, also_exclude: list[int] = ()
+    ) -> tuple[list[Scored], str]:
+        """seeds: (öğe indeksi, puan), her öğe bir kez. also_exclude: skorlamaya girmeyen ama
+        önerilmeyecek öğeler (DB geçmişi, §6.5). Dönen: (öneriler, strateji)."""
+        extra = np.asarray(list(also_exclude), dtype=np.int64)
         if not seeds:
             # Geçmiş yok (§8): ağırlıklı popülerlik sırası; α_eff = 0, cf_source = popularity.
             s = scoring.popularity_only(self.popularity, self.r_min, self.r_max)
-            order = scoring.top_k(s.cf_score, np.array([], dtype=int), k)
+            order = scoring.top_k(s.cf_score, extra, k)
             return [Scored(int(i), self._breakdown(s, i)) for i in order], "cold_start"
 
         items = np.array([i for i, _ in seeds], dtype=np.int64)
@@ -135,7 +139,7 @@ class MovieRecommender:
             min_fold_in_items=config.MIN_SVD_ITEMS_FOR_FOLD_IN,
             like_min=config.MOVIE_RELEVANT_MIN,
         )
-        order = scoring.top_k(s.hybrid, items, k)
+        order = scoring.top_k(s.hybrid, np.concatenate([items, extra]), k)
         strategy = "warm" if len(np.unique(items)) >= config.COLD_START_THRESHOLD else "cold_start"
         return [Scored(int(i), self._breakdown(s, i)) for i in order], strategy
 

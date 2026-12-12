@@ -116,6 +116,12 @@ def create_app(
     @app.post("/recommend/movies", response_model=RecommendResponse)
     def recommend_movies(request: Request, body: RecommendRequest):
         movies: MovieRecommender = request.app.state.movies
+        rows = request.app.state.db.interactions(str(body.user_id), movies.prefix)
+        db_entries = [
+            (movies.index_of(r["item_key"]), r["kind"], r["rating"])
+            for r in rows
+            if movies.index_of(r["item_key"]) is not None
+        ]
         if body.seed_items:
             entries = []
             # İstekte sonra gelen daha yenidir; collapse en yeniden eskiye sıra bekler.
@@ -124,13 +130,10 @@ def create_app(
                 kind = "select" if seed.rating is None else "rating"
                 entries.append((movie_index(request, seed.item_key), kind, seed.rating))
         else:
-            rows = request.app.state.db.interactions(str(body.user_id), movies.prefix)
-            entries = [
-                (movies.index_of(r["item_key"]), r["kind"], r["rating"])
-                for r in rows
-                if movies.index_of(r["item_key"]) is not None
-            ]
-        scored, strategy = movies.recommend(movies.collapse(entries), body.k)
+            entries = db_entries
+        # §6.5: DB'de etkileşilen filmler, istekte gönderilmese de önerilmez (Faz 2 kararı (a)).
+        seen_in_db = [i for i, _, _ in db_entries]
+        scored, strategy = movies.recommend(movies.collapse(entries), body.k, seen_in_db)
         return RecommendResponse(
             items=[Recommendation(**movies.summary(s.index), score=s.breakdown) for s in scored],
             model_version=movies.version,

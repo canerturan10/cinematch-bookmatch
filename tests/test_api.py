@@ -231,6 +231,16 @@ def test_conflicting_seed_ratings_last_wins(client):
     assert both["items"] == last["items"]
 
 
+def test_db_interactions_excluded_even_with_seed_items(client):
+    """Karar (a): istekte olmayan ama DB'de etkileşilmiş filmler önerilmez."""
+    seeds = [{"item_key": MATRIX}, {"item_key": STAR_WARS}, {"item_key": EMPIRE}]
+    top = recommend(client, new_user(), seeds, k=5)["items"][0]["item_key"]
+    user = new_user()
+    client.post("/interact", json={"user_id": user, "item_key": top, "kind": "select"})
+    keys = [i["item_key"] for i in recommend(client, user, seeds, k=50)["items"]]
+    assert top not in keys and len(keys) == 50
+
+
 def test_seed_items_limit(client):
     seeds = [{"item_key": MATRIX}] * (MAX_SEED_ITEMS + 1)
     r = client.post("/recommend/movies", json={"user_id": new_user(), "seed_items": seeds})

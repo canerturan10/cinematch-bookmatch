@@ -280,6 +280,7 @@ class RecommendResponse(BaseModel):
     strategy: Literal["warm", "cold_start"]
 ```
 `seed_items` boşsa sunucu, `user_id`'nin veritabanındaki etkileşimlerini kullanır.
+`seed_items` doluysa skorlama yalnızca onlarla yapılır, ama veritabanında etkileşilmiş öğeler yine de sonuçtan çıkarılır.
 - **Geçmişi olmayan kullanıcı** (`seed_items` boş ve DB'de etkileşim yok): hibrit her yerde 0 çıkacağı için
   yanıt ağırlıklı popülerlik sırasıdır. Her öğede `cf_source="popularity"`, `alpha_effective=0`,
   `strategy="cold_start"`. Skorlar yine `ml/scoring.py` fonksiyonlarıyla üretilir.

@@ -179,6 +179,6 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   (α, λ, SVD, TF-IDF, popülerlik m) ayrışırsa açılışta hata verir.
 - **Düzeltildi:** Boş geçmiş yolu `scoring.popularity_only` içine taşındı (tek kaynak);
   DB alan filtresi `LIKE` yerine `substr` (büyük/küçük harf ve joker güvenli).
-- **Açık karar (Faz 3 öncesi):** `seed_items` verildiğinde DB geçmişi kullanılmıyor; DB'de
-  etkileşilmiş ama istekte olmayan bir film önerilebilir. §8'in lafzına uygun, §6.5'in dışlama
-  kuralı frontend'in tam listeyi göndermesine bağlı.
+- **Karar (a), kullanıcı onayı 2026-12-13:** `seed_items` verildiğinde skorlama yalnızca onlarla
+  yapılır, ama DB'de etkileşilmiş filmler her durumda sonuçtan çıkarılır (§6.5, §8). Böylece dışlama
+  kuralı frontend'in tam listeyi göndermesine bağlı kalmaz.
