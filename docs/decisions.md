@@ -182,3 +182,26 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
 - **Karar (a), kullanıcı onayı 2026-12-13:** `seed_items` verildiğinde skorlama yalnızca onlarla
   yapılır, ama DB'de etkileşilmiş filmler her durumda sonuçtan çıkarılır (§6.5, §8). Böylece dışlama
   kuralı frontend'in tam listeyi göndermesine bağlı kalmaz.
+
+## Faz 3 — Frontend: film sekmesi ve geçmiş paneli (2026-12-13)
+
+- **Yığın:** Vite 6 + React 18 + Tailwind 3.4, sürümler `package.json`'da sabit (`--save-exact`),
+  `package-lock.json` commit edilir. Test: vitest + Testing Library (jsdom). `.\tasks.ps1 test`,
+  `frontend/node_modules` varsa vitest'i de çalıştırır.
+- **Tek doğruluk kaynağı DB:** Her seçim/puan/beğeni `/interact` ile yazılır, ardından `/history` ve
+  (≥ 3 öğede) `seed_items` boş `/recommend/movies` çağrılır. Böylece açık puan önceliği (§8) ve DB
+  dışlaması (karar a) sunucuda tek yerde uygulanır; frontend skor ya da kural hesaplamaz.
+- **3. seçim eşiği:** `MIN_SELECTIONS = 3` (§10). Altında öneri isteği atılmaz, "x film daha seç" gösterilir.
+- **Arama:** 300 ms debounce, eski istekler `AbortController` ile iptal edilir; Enter ilk sonucu seçer.
+- **Kart:** `hybrid × 100` eşleşme yüzdesi; İçerik (sarı) / İşbirlikçi (kırmızı) payları iki renkli çubuk;
+  üzerine gelince cf_source ve α_eff görünür.
+- **Kapak zinciri:** `cover_url` → OpenLibrary (ISBN varsa; filmlerde yok) → `public/placeholder.svg`.
+  `onError` ile sıradakine geçilir, boş görsel gösterilmez.
+- **Kitap sekmesi:** Faz 4'e kadar devre dışı.
+- **Varsayımlar:** tam yıldız puan (0,5 adımı yok); seçim geri alınamaz (silme uç noktası yok);
+  sayfada 20 öneri.
+- **Doğrulama:** vitest 7 test (3 seçim akışı, debounce tek istek, kapak zinciri, geçmiş birleştirme,
+  UUID). pytest `test_frontend_flow_three_selections`. Gerçek backend + Vite ile tarayıcıda 3 seçim:
+  öneriler 3. seçimde geldi, DB'de 3 `select` + 1 `rating` satırı; Matrix'e 1★ verilince Matrix
+  benzeri öneriler listeden çıktı. Konsolda hata yok.
+

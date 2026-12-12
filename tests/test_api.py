@@ -376,3 +376,24 @@ def test_recommend_p95_latency(client):
     p95 = float(np.percentile(times, 95))
     print(f"\n/recommend/movies p50={np.percentile(times, 50):.1f} ms p95={p95:.1f} ms (n=200)")
     assert p95 < P95_LIMIT_MS
+
+
+# --- Faz 3: frontend akışı (CLAUDE.md §10) -------------------------------------------------
+def test_frontend_flow_three_selections(client, db_path):
+    """Frontend'in yaptığı sıra: her seçim /interact, sonra seed_items boş /recommend (DB yolu)."""
+    user = new_user()
+    picks = [MATRIX, STAR_WARS, EMPIRE]
+    for n, key in enumerate(picks, 1):
+        body = {"user_id": user, "item_key": key, "kind": "select"}
+        assert client.post("/interact", json=body).status_code == 200
+        hist = client.get(f"/history/{user}").json()["items"]
+        assert len(hist) == n
+    out = recommend(client, user, k=20)
+    assert out["strategy"] == "cold_start" and len(out["items"]) == 20
+    assert {i["score"]["cf_source"] for i in out["items"]} <= {"fold_in", "popularity"}
+    assert not {i["item_key"] for i in out["items"]} & set(picks)
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT item_key, kind FROM interactions WHERE user_id=? ORDER BY id", (user,)
+        ).fetchall()
+    assert rows == [(k, "select") for k in picks]

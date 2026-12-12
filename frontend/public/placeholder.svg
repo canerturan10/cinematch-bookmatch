@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300" width="200" height="300">
+  <rect width="200" height="300" fill="#1b1b24"/>
+  <rect x="70" y="110" width="60" height="44" rx="6" fill="none" stroke="#6b6b7b" stroke-width="5"/>
+  <circle cx="100" cy="132" r="11" fill="none" stroke="#6b6b7b" stroke-width="5"/>
+  <text x="100" y="196" text-anchor="middle" font-family="Georgia, serif" font-size="16" fill="#6b6b7b">Kapak yok</text>
+</svg>

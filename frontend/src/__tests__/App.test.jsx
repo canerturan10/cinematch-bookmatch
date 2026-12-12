@@ -1,0 +1,95 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "../App.jsx";
+
+const MOVIES = ["movie:2571", "movie:260", "movie:1196"].map((key, i) => ({
+  item_key: key,
+  title: ["The Matrix", "Star Wars", "Empire"][i],
+  year: 1999,
+  subtitle: "Sci-Fi",
+  cover_url: null,
+  match: 90,
+}));
+
+function fakeBackend() {
+  const db = [];
+  const calls = [];
+  const json = (body) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
+  const fetch = vi.fn((url, opts = {}) => {
+    const { pathname, searchParams } = new URL(url);
+    calls.push(`${opts.method ?? "GET"} ${pathname}`);
+    if (pathname === "/search") {
+      const q = searchParams.get("q").toLowerCase();
+      return json(MOVIES.filter((m) => m.title.toLowerCase().includes(q)));
+    }
+    if (pathname === "/interact") {
+      const b = JSON.parse(opts.body);
+      const row = { ...b, rating: b.rating ?? null, created_at: String(db.length) };
+      db.unshift(row);
+      return json(row);
+    }
+    if (pathname.startsWith("/history/")) {
+      return json({ items: db.map((r) => ({ ...r, item: MOVIES.find((m) => m.item_key === r.item_key) })) });
+    }
+    if (pathname === "/recommend/movies") {
+      const score = { hybrid: 0.5, cb_score: 0.4, cf_score: 0.6, cf_source: "fold_in",
+        alpha_effective: 0.24, content_share: 0.7, collab_share: 0.3 };
+      return json({ strategy: "cold_start", model_version: "movies@test",
+        items: [{ item_key: "movie:1", title: "Toy Story", year: 1995, subtitle: "Animation", cover_url: null, score }] });
+    }
+    throw new Error(`beklenmeyen istek ${url}`);
+  });
+  return { fetch, db, calls };
+}
+
+let backend;
+beforeEach(() => {
+  localStorage.clear();
+  backend = fakeBackend();
+  vi.stubGlobal("fetch", backend.fetch);
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function pick(title) {
+  const input = screen.getByLabelText("Film ara");
+  fireEvent.change(input, { target: { value: title } });
+  const option = await screen.findByRole("button", { name: new RegExp(title) }, { timeout: 2000 });
+  fireEvent.click(option);
+  await waitFor(() => expect(backend.db.some((r) => r.item_key && r.kind === "select" &&
+    MOVIES.find((m) => m.title === title).item_key === r.item_key)).toBe(true));
+}
+
+it("her seçim /interact ile kaydedilir, öneriler 3. seçimde gelir (Faz 3 kriteri)", async () => {
+  render(<App />);
+  await screen.findByText(/3 film daha seç/);
+
+  await pick("The Matrix");
+  await screen.findByText(/2 film daha seç/);
+  await pick("Star Wars");
+  await screen.findByText(/1 film daha seç/);
+  expect(backend.calls).not.toContain("POST /recommend/movies");
+
+  await pick("Empire");
+  expect(await screen.findByText("Toy Story")).toBeTruthy();
+  expect(backend.calls.filter((c) => c === "POST /interact")).toHaveLength(3);
+  expect(screen.getByText("%50 eşleşme")).toBeTruthy();
+  expect(screen.getByLabelText("İçerik yüzde 70, işbirlikçi yüzde 30")).toBeTruthy();
+
+  const before = backend.calls.filter((c) => c === "POST /recommend/movies").length;
+  fireEvent.click(screen.getAllByRole("radio", { name: "2 yıldız" })[0]);
+  await waitFor(() =>
+    expect(backend.calls.filter((c) => c === "POST /recommend/movies").length).toBe(before + 1),
+  );
+  expect(backend.db[0]).toMatchObject({ kind: "rating", rating: 2, item_key: "movie:2571" });
+});
+
+it("arama 300 ms debounce ile tek istek atar", async () => {
+  render(<App />);
+  const input = screen.getByLabelText("Film ara");
+  for (const v of ["M", "Ma", "Mat", "Matr"]) fireEvent.change(input, { target: { value: v } });
+  await screen.findByRole("button", { name: /The Matrix/ }, { timeout: 2000 });
+  expect(backend.calls.filter((c) => c === "GET /search")).toHaveLength(1);
+});

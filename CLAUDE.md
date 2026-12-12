@@ -336,7 +336,7 @@ Sıra dikeydir: önce film uçtan uca çalışır hale gelir, sonra kitap aynı 
 | 1a | Film: `preprocess_movies`, `enrich` (TMDB), `train_movies`, `ml/scoring.py` | Artefaktlar §6.6'daki gibi oluştu. `test_scoring.py` normalizasyonu, share toplamının 1 olmasını ve fold-in'i test ediyor | ☑ |
 | 1b | Film değerlendirmesi: 4 model × 2 senaryo, α seçimi | `reports/metrics.json` oluştu. Hibrit sonuç karşılaştırma modelleriyle aynı tabloda | ☑ |
 | 2 | Backend (yalnızca film uç noktaları), SQLite şeması, arama | Swagger'da tüm film uç noktaları 200 dönüyor. p95 < 200 ms testi geçti | ☑ |
-| 3 | Frontend (film sekmesi + geçmiş paneli) | 3 seçimde öneriler güncelleniyor ve DB'ye yazılıyor | ☐ |
+| 3 | Frontend (film sekmesi + geçmiş paneli) | 3 seçimde öneriler güncelleniyor ve DB'ye yazılıyor | ☑ |
 | 4 | Kitap: `preprocess_books` (0 ayrımı, ISBN/work birleştirme, N/M deneyi), `enrich` (OpenLibrary), eğitim, değerlendirme, uç noktalar, arayüz sekmesi | Kitap için 1a–3 kriterlerinin tamamı | ☐ |
 | 5 | Jüri modu, offline demo provası, README | İnternet kapalıyken uçtan uca demo çalışıyor | ☐ |
 

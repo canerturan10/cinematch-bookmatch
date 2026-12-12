@@ -61,7 +61,12 @@ try {
         "evaluate"   { Invoke-Py -m ml.evaluate }
         "api"        { Invoke-Py -m uvicorn backend.main:app --reload --port 8000 }
         "web"        { Push-Location (Join-Path $Root "frontend"); try { npm run dev } finally { Pop-Location } }
-        "test"       { Invoke-Py -m pytest -q }
+        "test"       {
+            Invoke-Py -m pytest -q
+            if (Test-Path (Join-Path $Root "frontend\node_modules")) {
+                Push-Location (Join-Path $Root "frontend"); try { npm test } finally { Pop-Location }
+            }
+        }
         "lint"       { Invoke-Py -m ruff check .; Invoke-Py -m ruff format --check . }
     }
 } finally {
