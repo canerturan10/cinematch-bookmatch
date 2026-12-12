@@ -205,3 +205,14 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   öneriler 3. seçimde geldi, DB'de 3 `select` + 1 `rating` satırı; Matrix'e 1★ verilince Matrix
   benzeri öneriler listeden çıktı. Konsolda hata yok.
 
+## Faz 3 sonrası kararlar (kullanıcı onayı 2026-12-13)
+
+- **Seçimi geri alma — eklendi:** `DELETE /interact?user_id=&item_key=` öğenin tüm kayıtlarını
+  (select/rating/like) siler, silinen satır sayısını döner; idempotenttir (yoksa `deleted=0`).
+  Silinen öğe artık ne skorlamaya girer ne de dışlanır. Arayüzde her seçimin kapağında × butonu var;
+  3'ün altına düşülürse öneriler gizlenir. CLAUDE.md §8 tablosuna eklendi. Testler:
+  `test_delete_interact_undoes_selection`, `test_delete_interact_validation`, vitest kaldırma akışı.
+  Tarayıcıda denendi: Amélie kaldırılınca DB'de yalnızca diğer iki seçim kaldı.
+- **Yarım yıldız — eklenmeyecek:** Arayüz 1–5 tam yıldız olarak kalır (0,5 adımı API'de geçerli).
+  Faz 3'teki ilgili `VARSAYIM` bu kararla kapandı.
+

@@ -19,6 +19,7 @@ from threadpoolctl import threadpool_limits
 from backend.database import Database
 from backend.recommender import MovieRecommender
 from backend.schemas import (
+    DeleteResult,
     Health,
     HistoryItem,
     HistoryResponse,
@@ -159,6 +160,14 @@ def create_app(
         return request.app.state.db.upsert_interaction(
             str(body.user_id), body.item_key, body.kind, body.rating
         )
+
+    @app.delete("/interact", response_model=DeleteResult)
+    def undo_interaction(
+        request: Request, user_id: UUID, item_key: str = Query(..., max_length=64)
+    ):
+        """Seçimi geri al: öğenin tüm kayıtları silinir; idempotent (yoksa deleted=0)."""
+        deleted = request.app.state.db.delete_interactions(str(user_id), item_key)
+        return {"user_id": user_id, "item_key": item_key, "deleted": deleted}
 
     @app.get("/history/{user_id}", response_model=HistoryResponse)
     def history(request: Request, user_id: UUID):

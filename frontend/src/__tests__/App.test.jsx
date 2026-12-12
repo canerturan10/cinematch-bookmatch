@@ -22,6 +22,12 @@ function fakeBackend() {
       const q = searchParams.get("q").toLowerCase();
       return json(MOVIES.filter((m) => m.title.toLowerCase().includes(q)));
     }
+    if (pathname === "/interact" && opts.method === "DELETE") {
+      const key = searchParams.get("item_key");
+      const before = db.length;
+      db.splice(0, db.length, ...db.filter((r) => r.item_key !== key));
+      return json({ user_id: searchParams.get("user_id"), item_key: key, deleted: before - db.length });
+    }
     if (pathname === "/interact") {
       const b = JSON.parse(opts.body);
       const row = { ...b, rating: b.rating ?? null, created_at: String(db.length) };
@@ -92,4 +98,18 @@ it("arama 300 ms debounce ile tek istek atar", async () => {
   for (const v of ["M", "Ma", "Mat", "Matr"]) fireEvent.change(input, { target: { value: v } });
   await screen.findByRole("button", { name: /The Matrix/ }, { timeout: 2000 });
   expect(backend.calls.filter((c) => c === "GET /search")).toHaveLength(1);
+});
+
+it("seçimi kaldırma DB'den siler ve 3'ün altına düşünce öneriler kaybolur", async () => {
+  render(<App />);
+  await pick("The Matrix");
+  await pick("Star Wars");
+  await pick("Empire");
+  await screen.findByText("Toy Story");
+
+  fireEvent.click(screen.getByRole("button", { name: "Star Wars seçimini kaldır" }));
+  await screen.findByText(/1 film daha seç/);
+  expect(backend.calls).toContain("DELETE /interact");
+  expect(backend.db.map((r) => r.item_key)).not.toContain("movie:260");
+  expect(screen.queryByText("Toy Story")).toBeNull();
 });

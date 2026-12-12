@@ -74,6 +74,14 @@ class Database:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def delete_interactions(self, user_id: str, item_key: str) -> int:
+        """Öğenin tüm kayıtlarını (select/rating/like) siler; silinen satır sayısını döner."""
+        with closing(self._connect()) as conn, conn:
+            cur = conn.execute(
+                "DELETE FROM interactions WHERE user_id = ? AND item_key = ?", (user_id, item_key)
+            )
+        return cur.rowcount
+
     def log_search(self, user_id: str | None, query: str, item_type: str) -> None:
         with closing(self._connect()) as conn, conn:
             conn.execute(

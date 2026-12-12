@@ -247,6 +247,7 @@ Backend **sadece bu dosyaları** okur. Ham CSV'ye asla dokunmaz.
 | POST | `/recommend/books` | Hibrit öneri |
 | GET | `/items/{item_key}/similar?k=10` | `neighbors.npz`'den benzer öğeler |
 | POST | `/interact` | Puan veya beğeni kaydı |
+| DELETE | `/interact?user_id=&item_key=` | Seçimi geri alma: öğenin tüm kayıtları (select/rating/like) silinir, idempotent |
 | GET | `/history/{user_id}` | Kullanıcı geçmişi |
 | GET | `/metrics` | `reports/metrics.json` içeriği (jüri modu) |
 

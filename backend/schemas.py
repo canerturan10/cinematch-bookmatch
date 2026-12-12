@@ -86,6 +86,12 @@ class Interaction(BaseModel):
     created_at: str
 
 
+class DeleteResult(BaseModel):
+    user_id: UUID
+    item_key: str
+    deleted: int
+
+
 class HistoryItem(Interaction):
     item: ItemSummary | None
 

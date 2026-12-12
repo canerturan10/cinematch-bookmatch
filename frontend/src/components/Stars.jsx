@@ -1,5 +1,5 @@
 /** 1–5 yıldız puanı. */
-// VARSAYIM: Arayüz yalnızca tam yıldız verir; 0,5 adımlı puanlar API'de geçerli ama arayüzde yok.
+// Karar (Faz 3 sonrası): arayüz yalnızca tam yıldız verir; 0,5 adımlı puanlar API'de geçerli.
 export default function Stars({ value, onChange, disabled }) {
   return (
     <div className="flex" role="radiogroup" aria-label="Puan">

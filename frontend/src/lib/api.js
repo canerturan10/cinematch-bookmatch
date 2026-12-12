@@ -42,6 +42,11 @@ export const api = {
       method: "POST",
       body: { user_id: userId, item_key: itemKey, kind, ...(rating != null && { rating }) },
     }),
+  // Seçimi geri al: öğenin tüm kayıtları (select/rating/like) silinir.
+  removeItem: (userId, itemKey) =>
+    request(`/interact?${new URLSearchParams({ user_id: userId, item_key: itemKey })}`, {
+      method: "DELETE",
+    }),
   history: (userId) => request(`/history/${userId}`),
   // seed_items boş: sunucu DB'deki etkileşimleri kullanır (§8), açık puan önceliği orada uygulanır.
   // VARSAYIM: Sayfada 20 öneri gösterilir (API varsayılanı 10).

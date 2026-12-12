@@ -397,3 +397,38 @@ def test_frontend_flow_three_selections(client, db_path):
             "SELECT item_key, kind FROM interactions WHERE user_id=? ORDER BY id", (user,)
         ).fetchall()
     assert rows == [(k, "select") for k in picks]
+
+
+def test_delete_interact_undoes_selection(client, db_path):
+    user = new_user()
+    for key in (MATRIX, STAR_WARS, EMPIRE, "movie:1"):
+        client.post("/interact", json={"user_id": user, "item_key": key, "kind": "select"})
+    client.post(
+        "/interact", json={"user_id": user, "item_key": MATRIX, "kind": "rating", "rating": 1}
+    )
+    before = [i["item_key"] for i in recommend(client, user, k=50)["items"]]
+
+    r = client.delete("/interact", params={"user_id": user, "item_key": MATRIX})
+    assert r.status_code == 200 and r.json()["deleted"] == 2  # select + rating
+    hist = client.get(f"/history/{user}").json()["items"]
+    assert MATRIX not in {i["item_key"] for i in hist} and len(hist) == 3
+    after = [i["item_key"] for i in recommend(client, user, k=50)["items"]]
+    assert after != before
+    # Artık dışlanmıyor ve skorlamaya girmiyor: tohumsuz eşdeğeriyle aynı sonuç.
+    seeds = [{"item_key": k} for k in ("movie:1", EMPIRE, STAR_WARS)]
+    assert after == [i["item_key"] for i in recommend(client, new_user(), seeds, k=50)["items"]]
+
+    again = client.delete("/interact", params={"user_id": user, "item_key": MATRIX})
+    assert again.status_code == 200 and again.json()["deleted"] == 0
+    with sqlite3.connect(db_path) as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) FROM interactions WHERE user_id=? AND item_key=?", (user, MATRIX)
+        ).fetchone()
+    assert n == (0,)
+
+
+def test_delete_interact_validation(client):
+    assert (
+        client.delete("/interact", params={"user_id": "x", "item_key": MATRIX}).status_code == 422
+    )
+    assert client.delete("/interact", params={"user_id": new_user()}).status_code == 422

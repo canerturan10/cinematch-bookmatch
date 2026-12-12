@@ -22,7 +22,6 @@ export default function App() {
   const [error, setError] = useState(null);
   const [panelOpen, setPanelOpen] = useState(false);
 
-  // VARSAYIM: Seçim geri alınamaz; §8'de silme uç noktası yok. Yanlış seçim düşük puanla düzeltilir.
   // DB tek doğruluk kaynağı: her etkileşimden sonra geçmiş ve öneriler sunucudan yeniden okunur.
   const refresh = useCallback(async () => {
     const hist = await api.history(userId);
@@ -61,6 +60,7 @@ export default function App() {
   const onSelect = (hit) => act(() => api.interact(userId, hit.item_key, "select"));
   const onRate = (key, rating) => act(() => api.interact(userId, key, "rating", rating));
   const onLike = (rec) => act(() => api.interact(userId, rec.item_key, "like"));
+  const onRemove = (key) => act(() => api.removeItem(userId, key));
   const remaining = Math.max(0, MIN_SELECTIONS - entries.length);
 
   return (
@@ -107,8 +107,18 @@ export default function App() {
             <ul className="flex gap-3 overflow-x-auto pb-2" aria-label="Seçimlerin">
               {entries.map((e) => (
                 <li key={e.item_key} className="w-28 shrink-0 space-y-1">
-                  <div className="overflow-hidden rounded ring-1 ring-ink-700">
+                  <div className="group relative overflow-hidden rounded ring-1 ring-ink-700">
                     <Cover item={e.item} />
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => onRemove(e.item_key)}
+                      aria-label={`${e.item?.title ?? e.item_key} seçimini kaldır`}
+                      title="Seçimi kaldır"
+                      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/75 text-sm leading-none text-zinc-200 hover:bg-collab disabled:opacity-50"
+                    >
+                      ×
+                    </button>
                   </div>
                   <div className="truncate text-xs" title={e.item?.title}>
                     {e.item?.title ?? e.item_key}
