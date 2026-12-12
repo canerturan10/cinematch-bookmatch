@@ -282,6 +282,14 @@ def score_user(
     )
 
 
+def popularity_only(popularity: np.ndarray, r_min: float, r_max: float) -> HybridScores:
+    """Geçmişi olmayan kullanıcı (§8): cf = normalize popülerlik, α_eff = 0 (hybrid her yerde 0).
+    Sıralama cf_score ile yapılır."""
+    cf = normalize_rating(popularity, r_min, r_max)
+    source = np.full(len(cf), _POPULARITY)
+    return combine(np.zeros(len(cf)), cf, source, 0.0)
+
+
 def top_k(scores: np.ndarray, exclude: np.ndarray, k: int) -> np.ndarray:
     """En yüksek skorlu k öğe; `exclude` (etkileşilenler) çıkarılır, eşitlikte küçük indeks."""
     s = np.array(scores, dtype=float)

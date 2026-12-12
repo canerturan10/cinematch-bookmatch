@@ -142,3 +142,43 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   popülerlik sırası döner, `cf_source="popularity"` (CLAUDE.md §8).
 - **Aynı öğeye çok kayıt:** Açık puan (`rating`) önceliklidir; yalnızca seçim/beğeni varsa varsayılan
   "beğendim" puanı kullanılır. Bu sayede `scoring.dedupe`'daki ortalama varsayımı backend'de devreye girmez.
+
+## Faz 2 — Film backend'i (2026-12-12)
+
+- **Yapı:** `backend/main.py` bir `create_app(movies_dir, db_path, metrics_path)` fabrikası; testler geçici
+  veritabanı kullanır. Artefaktlar ve `metrics.json` lifespan'de bir kez yüklenir. `test_api.py`, istek
+  sırasında `read_parquet/read_csv/np.load/load_npz` çağrılırsa testi düşürür.
+- **α ve λ kaynağı:** Backend α'yı ve fold-in λ'yı `meta.json`'dan okur (config'den değil). Böylece
+  sunulan model, eğitilen artefaktla birebir aynı ayarları kullanır.
+- **Strateji:** Web kullanıcıları SVD eğitiminde olmadığından her zaman fold-in uygulanır.
+  `strategy="warm"` en az 5 farklı öğede, aksi halde `"cold_start"`.
+- **Gecikme sorunu ve çözümü:** İlk ölçümde `/recommend/movies` p95 = 244 ms çıktı. Profil: fold-in'deki
+  150×150 `np.linalg.solve` çağrısı OpenBLAS'ın 28 iş parçacığı açması yüzünden istek başına ~186 ms
+  sürüyordu. Lifespan'de `threadpoolctl.threadpool_limits(1, "blas")` ile p95 = 12,2 ms
+  (HTTP üzerinden, 200 istek, 0–7 tohum). Sıralama 300 vakanın hepsinde aynı; skorlarda en büyük fark 2,2e-16 (kayan nokta). `threadpoolctl` requirements'a
+  sabitlendi (önceden sklearn bağımlılığı olarak kuruluydu).
+  - Not: `ml/evaluate.py` de aynı yavaşlığı yaşıyor olabilir (~10 dk sürüyor); Faz 4'te kitap
+    değerlendirmesi öncesi ele alınabilir. Metrikleri değiştirmemesi doğrulanmadan dokunulmadı.
+- **Arama:** `make_search_title` ile normalize edilen sorgu, `rapidfuzz.WRatio` ile "başlık + yıl"
+  metninde aranır (eşik 60). Sıra: tam eşleşme > başlık öneki > skor > puan sayısı. Her arama
+  `searches` tablosuna yazılır (boş sorgu hariç).
+- **Doğrulama:** Bilinmeyen/başka alana ait `item_key` → 404; film puanı 0,5–5,0 dışında → 422;
+  `kind='rating'` ise `rating` zorunlu, değilse yasak → 422. Kitap uçları Faz 4'e kadar 501 döner.
+- **Tohum sınırı:** `seed_items` en fazla 200 öğe (`MAX_SEED_ITEMS`); 9.000 tohum ~1 sn sürüyordu.
+- **Çelişen puanlar:** İstekte aynı öğeye birden çok açık puan gelirse sonuncusu (en yenisi) geçerli;
+  DB'de en yeni kayıt geçerli. Her ikisi de `collapse` içinde aynı kuralla işlenir.
+
+### ml-denetci bulguları (Faz 2) ve sonuçları
+- Sunulan = değerlendirilen model: 300 rastgele tohum kümesinde `recommend` ile `evaluate.user_scores`
+  arasında top-50 farkı 0, skor farkı 0. Artık `test_served_scores_equal_evaluate_scores` ile korunuyor.
+- **Düzeltildi — testler zayıftı:** Açık puanı yok sayma, kitap like_min'i, λ×50, çelişende ilk puanın
+  kazanması ve istekte `meta.json` okuma mutasyonları testlerden geçiyordu. Yeni testlerle 6 mutasyonun
+  6'sı da yakalanıyor (ilk/son puan, mutlak açık puan, evaluate eşitliği, `open/read_text/joblib.load`
+  izleme, config uyumu).
+- **Düzeltildi — iki yapılandırma kaynağı:** `MovieRecommender`, `meta.json` ile `ml/config.py`
+  (α, λ, SVD, TF-IDF, popülerlik m) ayrışırsa açılışta hata verir.
+- **Düzeltildi:** Boş geçmiş yolu `scoring.popularity_only` içine taşındı (tek kaynak);
+  DB alan filtresi `LIKE` yerine `substr` (büyük/küçük harf ve joker güvenli).
+- **Açık karar (Faz 3 öncesi):** `seed_items` verildiğinde DB geçmişi kullanılmıyor; DB'de
+  etkileşilmiş ama istekte olmayan bir film önerilebilir. §8'in lafzına uygun, §6.5'in dışlama
+  kuralı frontend'in tam listeyi göndermesine bağlı.
