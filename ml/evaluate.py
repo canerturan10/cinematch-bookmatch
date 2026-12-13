@@ -1,7 +1,8 @@
 """Film ve kitap değerlendirmesi (CLAUDE.md §7). python -m ml.evaluate -> reports/metrics.json
 
 Kitap farkları: kullanıcı bazlı rastgele ayrım; değerlendirme kitlesi, seyreklik filtresi train
-üzerinde yeniden kurulduğunda kalan SVD kullanıcılarıdır; aday kümesi tüm katalogdur (136k).
+üzerinde yeniden kurulduğunda kalan SVD kullanıcılarıdır; katalog ve OpenLibrary metni de yalnızca
+o aşamanın eğitim puanlarından kurulur (book_stage).
 
 Akış
 1. Kullanıcı bazlı zamansal ayrım (ml.splits): train | doğrulama | test.
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -244,16 +246,20 @@ def evaluate_cold(
     keys,
     alpha,
     domain: config.Domain = config.MOVIES,
-    cf_train: pd.DataFrame | None = None,
+    cf_filter: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
 ) -> dict[str, dict]:
+    """`cf_filter` (kitap: seyreklik filtresi) fold kullanıcıları çıkarıldıktan SONRA uygulanır;
+    böylece SVD'deki eser kümesi de bu kullanıcılardan etkilenmez."""
     rng = np.random.default_rng(config.SEED)
     order = rng.permutation(np.array(sorted(relevant)))
     folds = np.array_split(order, COLD_FOLDS)
     acc = {n: Accumulator(len(keys)) for n in COLD_SIZES}
     for fold in folds:
-        keep = ~full_train["user_id"].isin(fold)
-        cf_rest = None if cf_train is None else cf_train[~cf_train["user_id"].isin(fold)]
-        cf = fit_cf(full_train[keep], users, keys, domain, cf_rest)
+        rest = full_train[~full_train["user_id"].isin(fold)]
+        cf_rest = None if cf_filter is None else cf_filter(rest)
+        if cf_rest is not None:
+            cf_rest = cf_rest[cf_rest["user_id"].isin(users)]
+        cf = fit_cf(rest, users, keys, domain, cf_rest)
         for user in sorted(fold):
             items_u, ratings_u = seen[user]
             for n in COLD_SIZES:
@@ -325,37 +331,66 @@ def evaluate_movies() -> dict:
     return result
 
 
+@dataclass
+class BookStage:
+    """Bir değerlendirme aşamasının (doğrulama ya da test) yalnızca eğitim puanlarından kurulan
+    parçaları."""
+
+    items: pd.DataFrame
+    keys: pd.Index
+    cf_train: pd.DataFrame
+    users: pd.Index
+    seen: dict[int, tuple[np.ndarray, np.ndarray]]
+    relevant: dict[int, np.ndarray]
+
+
+def book_stage(items: pd.DataFrame, train: pd.DataFrame, target: pd.DataFrame) -> BookStage:
+    """Katalog, OpenLibrary metni ve SVD kitlesi yalnızca `train` puanlarıyla belirlenir.
+
+    - Katalog: `train`'de en az bir açık puanı olan eserler. Sunulan katalog da aynı kuralla
+      (eldeki tüm puanlarla) kurulur; tutulan puanlar aday kümesini belirleyemez.
+    - OpenLibrary konuları/ilk cümle yalnızca `train` filtresinden geçen eserlerde kullanılır:
+      zenginleştirme SVD'deki eserlerle sınırlı olduğundan tam veri filtresi test bilgisi taşır.
+    - `target`'ta olup katalogda olmayan ilgili eserler -1 indeksiyle ilgili sayılmaya devam eder:
+      hiçbir model öneremez, recall ve NDCG paydasında kalır.
+    """
+    cf_train = cf_part(train)
+    cat = items[items["item_key"].isin(train["item_key"])].reset_index(drop=True)
+    enriched = cat["item_key"].isin(cf_train["item_key"])
+    for col in ("subjects", "first_sentence"):
+        cat[col] = cat[col].where(enriched, "")
+    keys = pd.Index(cat["item_key"])
+    users = pd.Index(sorted(cf_train["user_id"].unique()))
+    seen = history(train[train["user_id"].isin(users)], keys)
+    relevant = relevant_items(target[target["user_id"].isin(users)], keys, config.BOOKS)
+    return BookStage(cat, keys, cf_train, users, seen, relevant)
+
+
 def evaluate_books() -> dict:
     d = config.BOOKS
     items, ratings = load_books()
-    keys = pd.Index(items["item_key"])
-    text = book_text(items)
     train, val, test = random_split(ratings)
 
-    def population(train_part: pd.DataFrame, target: pd.DataFrame):
-        """SVD kullanıcıları (filtre train üzerinde kurulur), geçmişleri ve ilgili öğeleri."""
-        cf_train = cf_part(train_part)
-        users = pd.Index(sorted(cf_train["user_id"].unique()))
-        seen = history(train_part[train_part["user_id"].isin(users)], keys)
-        relevant = relevant_items(target[target["user_id"].isin(users)], keys, d)
-        return cf_train, users, seen, relevant
-
     # Doğrulama: yalnızca train; test hiç okunmaz.
-    cf_train, users, seen, relevant = population(train, val)
-    cf = fit_cf(train, users, keys, d, cf_train)
+    st = book_stage(items, train, val)
+    users = st.users
+    cf = fit_cf(train, users, st.keys, d, st.cf_train)
+    text = book_text(st.items)
     table = []
     for stop in STOP_WORDS_GRID:
         X = build_tfidf(text, d.tfidf_params, stop_words=stop)[1]
-        table += alpha_rows(X, cf, seen, relevant, users, len(keys), stop, d)
+        table += alpha_rows(X, cf, st.seen, st.relevant, users, len(st.keys), stop, d)
     n_val_users = int(val["user_id"].isin(users).groupby(val["user_id"]).any().sum())
-    chosen = choose(table, len(relevant), n_val_users)
+    chosen = choose(table, len(st.relevant), n_val_users)
     print(f"Kitap doğrulamada seçilen: α={chosen['alpha']}, stop_words={chosen['stop_words']}")
 
     full_train = pd.concat([train, val])
-    cf_full, users, seen, relevant = population(full_train, test)
-    cf = fit_cf(full_train, users, keys, d, cf_full)
-    X = build_tfidf(text, d.tfidf_params, stop_words=chosen["stop_words"])[1]
-    svd_items = set(cf_full["item_key"])
+    st = book_stage(items, full_train, test)
+    users, keys, seen, relevant = st.users, st.keys, st.seen, st.relevant
+    cf = fit_cf(full_train, users, keys, d, st.cf_train)
+    X = build_tfidf(book_text(st.items), d.tfidf_params, stop_words=chosen["stop_words"])[1]
+    svd_items = set(st.cf_train["item_key"])
+    all_relevant = np.concatenate(list(relevant.values()))
     test_cf = test[test["user_id"].isin(users) & test["item_key"].isin(svd_items)]
     u, i, r = encode(test_cf, users, keys)
     pred = cf.svd.predict(u, i)
@@ -369,7 +404,10 @@ def evaluate_books() -> dict:
             "min_ratings_per_user": config.MIN_RATINGS_PER_USER,
             "svd_users": len(users),
             "svd_items": len(svd_items),
+            "catalog": "train+doğrulamada en az bir açık puanı olan eserler",
             "catalog_items": len(keys),
+            "relevant_pairs": len(all_relevant),
+            "relevant_pairs_outside_catalog": int((all_relevant < 0).sum()),
             "test_users_evaluated": len(relevant),
             "test_users_excluded_no_relevant": n_test_users - len(relevant),
             "validation_users_evaluated": chosen["users"],
@@ -384,7 +422,7 @@ def evaluate_books() -> dict:
         "fold_in_lambda": d.fold_in_lambda,
         "validation": {"selection_metric": "hybrid precision@10 (warm)", "grid": table},
         "warm": evaluate_warm(X, cf, seen, relevant, users, chosen["alpha"], len(keys), d),
-        **evaluate_cold(X, full_train, seen, relevant, users, keys, chosen["alpha"], d, cf_full),
+        **evaluate_cold(X, full_train, seen, relevant, users, keys, chosen["alpha"], d, cf_part),
         "rmse": round(rmse(pred, r, d), 6),
         "mae": round(mae(pred, r, d), 6),
     }

@@ -96,7 +96,7 @@ BOOK_TFIDF_PARAMS = {
 BOOK_SVD_PARAMS = {"n_factors": 10, "lr": 0.005, "reg": 0.1, "n_epochs": 30}
 BOOK_FOLD_IN_LAMBDA = 5.0
 # Faz 4'te doğrulama setinde hybrid P@10'a göre seçildi (python -m ml.evaluate).
-BOOK_ALPHA = 0.3
+BOOK_ALPHA = 0.4
 
 # --- Değerlendirme (§7) ------------------------------------------------------
 TEST_FRACTION = 0.2

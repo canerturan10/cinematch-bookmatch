@@ -223,6 +223,8 @@ Backend **sadece bu dosyaları** okur. Ham CSV'ye asla dokunmaz.
   kazanan `TFIDF_PARAMS`'a yazılır.
 - Testte en az 1 ilgili öğesi olmayan kullanıcılar Precision/Recall ortalamasından çıkarılır. Sayıları raporlanır.
 - **Aday kümesi:** Train'de görülen öğeler hariç tüm katalog.
+  Kitapta katalog ve OpenLibrary metni yalnızca o aşamanın eğitim puanlarıyla belirlenir (Faz 4 denetimi);
+  katalog dışında kalan ilgili test eserleri recall/NDCG paydasında kalır.
 - **Karşılaştırılacak modeller (zorunlu):** `popularity`, `content_only`, `svd_only`, `hybrid`.
 - **Senaryolar:**
   1. `warm`: Normal kullanıcılar.
@@ -342,7 +344,7 @@ Sıra dikeydir: önce film uçtan uca çalışır hale gelir, sonra kitap aynı 
 | 1b | Film değerlendirmesi: 4 model × 2 senaryo, α seçimi | `reports/metrics.json` oluştu. Hibrit sonuç karşılaştırma modelleriyle aynı tabloda | ☑ |
 | 2 | Backend (yalnızca film uç noktaları), SQLite şeması, arama | Swagger'da tüm film uç noktaları 200 dönüyor. p95 < 200 ms testi geçti | ☑ |
 | 3 | Frontend (film sekmesi + geçmiş paneli) | 3 seçimde öneriler güncelleniyor ve DB'ye yazılıyor | ☑ |
-| 4 | Kitap: `preprocess_books` (0 ayrımı, ISBN/work birleştirme, N/M deneyi), `enrich` (OpenLibrary), eğitim, değerlendirme, uç noktalar, arayüz sekmesi | Kitap için 1a–3 kriterlerinin tamamı | ☐ |
+| 4 | Kitap: `preprocess_books` (0 ayrımı, ISBN/work birleştirme, N/M deneyi), `enrich` (OpenLibrary), eğitim, değerlendirme, uç noktalar, arayüz sekmesi | Kitap için 1a–3 kriterlerinin tamamı | ☑ |
 | 5 | Jüri modu, offline demo provası, README | İnternet kapalıyken uçtan uca demo çalışıyor | ☐ |
 
 ## 12. Yasaklar

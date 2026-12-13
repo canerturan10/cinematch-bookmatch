@@ -245,6 +245,80 @@ def test_validation_shortcut_matches_score_user(synth, n_seen):
         np.testing.assert_allclose(ev.rescore(base, alpha, n_seen).hybrid, direct.hybrid)
 
 
+# --- Kitap sızıntısı (Faz 4 denetimi) ------------------------------------------------------
+@pytest.fixture
+def toy_books(monkeypatch):
+    """a ve b train filtresinden geçer, c train'de 1 puanlı, d yalnızca tutulan kümede."""
+    monkeypatch.setattr(config, "MIN_RATINGS_PER_BOOK", 2)
+    monkeypatch.setattr(config, "MIN_RATINGS_PER_USER", 2)
+    names = ["a", "b", "c", "d"]
+    items = pd.DataFrame(
+        {
+            "item_key": [f"book:{n}" for n in names],
+            "subjects": [f"konu {n}" for n in names],
+            "first_sentence": [f"cümle {n}" for n in names],
+        }
+    )
+    train = pd.DataFrame(
+        [(1, "a", 8.0), (1, "b", 9.0), (2, "a", 7.0), (2, "b", 5.0), (3, "c", 9.0)],
+        columns=["user_id", "item_key", "rating"],
+    )
+    held = pd.DataFrame(
+        [(1, "c", 9.0), (1, "d", 10.0), (2, "d", 8.0), (3, "d", 9.0)],
+        columns=["user_id", "item_key", "rating"],
+    )
+    for df in (train, held):
+        df["item_key"] = "book:" + df["item_key"]
+    return items, train, held
+
+
+def test_book_stage_catalog_and_text_come_only_from_train(toy_books):
+    items, train, held = toy_books
+    st = ev.book_stage(items, train, held)
+    assert st.keys.tolist() == ["book:a", "book:b", "book:c"]  # d yalnızca tutulan kümede
+    # c katalogda ama train filtresinden geçmiyor: OpenLibrary metni kullanılmaz.
+    assert st.items["subjects"].tolist() == ["konu a", "konu b", ""]
+    assert st.items["first_sentence"].tolist() == ["cümle a", "cümle b", ""]
+    assert items["subjects"].ne("").all(), "girdi değiştirilmemeli"
+    # Tutulan puanlar ne olursa olsun katalog, metin ve kitle aynı kalır.
+    other = ev.book_stage(items, train, held.iloc[:1])
+    pd.testing.assert_frame_equal(st.items, other.items)
+    assert st.users.tolist() == other.users.tolist() == [1, 2]
+
+
+def test_book_stage_keeps_unreachable_relevant_items_in_recall(toy_books):
+    items, train, held = toy_books
+    st = ev.book_stage(items, train, held)
+    assert sorted(st.relevant[1].tolist()) == [-1, 2] and st.relevant[2].tolist() == [-1]
+    m = ranking_metrics(np.array([2, 0, 1]), st.relevant[1])
+    assert m["recall@10"] == pytest.approx(1 / 2)  # ulaşılamayan d paydada
+
+
+def test_cold_start_filter_runs_after_fold_users_removed(synth, monkeypatch):
+    items, ratings, tags, keys, users = synth
+    train, _, test = ev.temporal_split(ratings)
+    X = ev.content_matrix(items, tags.iloc[:0], None)
+    seen, relevant = ev.history(train, keys), ev.relevant_items(test, keys)
+    inputs, fitted = [], []
+    real_fit = ev.fit_cf
+
+    def cf_filter(r):
+        inputs.append(r)
+        return r.iloc[::2]
+
+    def fit(r, u, k, d, cf_ratings):
+        fitted.append((r, cf_ratings))
+        return real_fit(r, u, k, d, cf_ratings)
+
+    monkeypatch.setattr(ev, "fit_cf", fit)
+    ev.evaluate_cold(X, train, seen, relevant, users, keys, 0.5, cf_filter=cf_filter)
+    assert len(inputs) == ev.COLD_FOLDS
+    for given, (rest, cf_ratings) in zip(inputs, fitted, strict=True):
+        assert set(given["user_id"]) < set(train["user_id"])  # fold kullanıcıları yok
+        pd.testing.assert_frame_equal(given, rest)
+        pd.testing.assert_frame_equal(cf_ratings, rest.iloc[::2])
+
+
 def test_book_metrics_match_config():
     report = json.loads((config.REPORTS_DIR / "metrics.json").read_text(encoding="utf-8"))
     books = report["domain"].get("books")
@@ -257,3 +331,5 @@ def test_book_metrics_match_config():
     assert set(books["warm"]) == set(ev.MODELS)
     assert len(books["validation"]["grid"]) == len(ev.ALPHA_GRID) * len(ev.STOP_WORDS_GRID)
     assert books["split"]["min_ratings_per_book"] == config.MIN_RATINGS_PER_BOOK
+    split = books["split"]
+    assert 0 < split["relevant_pairs_outside_catalog"] < split["relevant_pairs"]

@@ -262,19 +262,42 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   1,4870 (3 tohumda 1,4870–1,4877; taban μ: 1,7277). (c) öncesi veride 50 faktör seçilmişti; yeni
   veride 50 faktör 1,4890–1,4925 verdi, fark tohum dalgalanmasından büyük olduğu için güncellendi.
 - Fold-in λ = 5 (RMSE 1,6730). Kişiselleştirmesiz (λ→∞) 1,6741: 3–5 seçimden fold-in kazancı küçük.
-- α = 0,3, stop_words = "english" (doğrulamada hybrid P@10 0,0159; None ile en iyi 0,0158).
+- α = 0,4, stop_words = "english" (doğrulamada hybrid P@10 0,0142). Eğri 0,0–0,5 arasında neredeyse
+  düz (0,0135–0,0142): α seçimi zayıf belirlenmiş, kesin bir optimum olarak sunulmamalı.
 
-### Sonuçlar (reports/metrics.json, test; 4,004 kullanıcı, 115 ilgili öğesi olmadığı için hariç)
+### Denetimde bulunan sızıntı ve düzeltmesi (ml-denetci, kullanıcı onayıyla)
+Düzeltme `ml/evaluate.py`'dedir (`book_stage`); sunulan model tüm puanları kullanmaya devam eder, ancak α
+değiştiği için kitap artefaktları yeniden üretildi ve sunulan sıralama da değişti.
+- **K1:** OpenLibrary metnini yalnızca seyreklik filtresinden geçen eserler alıyordu ve filtre test
+  puanlarını da içeriyordu (3.607 eserin 1.185'i bu sayede zengindi). Artık metin yalnızca aşamanın
+  eğitim puanlarıyla kurulan filtreden geçen eserlerde kullanılır.
+- **K2:** Katalog "≥1 açık puan" kuralıyla test dahil kuruluyordu; 26.808 eser (%20,6) yalnızca testte
+  puanlıydı. Artık katalog = eğitimde ≥1 puanı olan eserler (103.113 eser). Katalog
+  dışındaki ilgili test çiftleri (7.972/33.869, %23,5) paydada kalır: hiçbir model öneremez.
+- **O1:** Cold-start'ta seyreklik filtresi fold kullanıcıları çıkarıldıktan sonra kurulur.
+- Etki (warm P@10): content_only 0,0332 → 0,0302, hybrid 0,0338 → 0,0309; α 0,3 → 0,4.
+  Düzeltme, eski test sonucu görüldükten sonra yapıldı; gerekçesi sonuç değil, protokol ihlalidir.
+- **Kalan sınırlar:** (1) Temsilci baskı (başlık eki, yayınevi) tüm puanların sayımıyla seçiliyor:
+  değerlendirme kataloğunun %1,6'sında metin test puanlarına bağlı, katalogdaki ilgili test çiftlerinin
+  %5,3'ü bu eserlerde (doğrulama aşamasında %2,3 ve %6,1). (2) Cold-start'ta katalog ve metin, fold kullanıcılarının eğitim puanlarını içeren
+  veriyle kurulur (test puanı değil). (3) Fold-in λ, SVD'de bulunan kullanıcılarda seçildi (O3,
+  filmde de aynı). (4) N/M eşikleri tüm açık puanların tablosuna bakılarak seçildi.
+
+### Sonuçlar (reports/metrics.json, test; 4004 kullanıcı, 115 ilgili öğesi olmadığı için hariç)
   | Model | warm P@10 | warm NDCG@10 | cold_3 P@10 | cold_5 P@10 | warm kapsam@10 |
   |---|---|---|---|---|---|
-  | popularity | 0.0018 | 0.0021 | 0.0020 | 0.0020 | 0.0001 |
-  | content_only | 0.0332 | 0.0556 | 0.0151 | 0.0184 | 0.1034 |
-  | svd_only | 0.0011 | 0.0012 | 0.0015 | 0.0014 | 0.0008 |
-  | hybrid | 0.0338 | 0.0568 | 0.0155 | 0.0187 | 0.0963 |
-- SVD test RMSE 1.5122, MAE 1.1579 (14,402 puan).
-- **Bulgu:** Filmin tersine kitapta popülerlik ve SVD çok zayıf, içerik modeli açık ara önde; hibrit
-  içerikten biraz iyi (warm P@10 0.0338 vs 0.0332). Sebep: aday kümesi ~130k eser,
-  kullanıcıların ilgili test öğelerinin çoğu SVD'deki ~2,4k eserin dışında; bunları yalnızca içerik bulabilir.
+  | popularity | 0,0018 | 0,0021 | 0,0020 | 0,0020 | 0,0001 |
+  | content_only | 0,0302 | 0,0519 | 0,0135 | 0,0170 | 0,1321 |
+  | svd_only | 0,0011 | 0,0013 | 0,0016 | 0,0014 | 0,0010 |
+  | hybrid | 0,0309 | 0,0522 | 0,0136 | 0,0166 | 0,1173 |
+- SVD test RMSE 1,5109, MAE 1,1584 (14402 puan).
+- **Bulgu:** İçerik, popülerlik ve SVD'nin açık ara önünde; hibrit içerikle başa baş (warm P@10'da biraz
+  yukarıda, warm recall@10 ve cold_5'te biraz aşağıda). Denetimdeki tek seferlik kullanıcı bazlı
+  bootstrap'ta warm farkların %95 aralığı 0'ı içeriyor (`evaluate.py` bunu hesaplamaz): "hibrit
+  içerikten iyi" denmemeli. Muhtemel sebep: SVD yalnızca 2422 eseri biliyor, katalog 103.113 eser.
+- **Popülerlik taban çizgisi notu (O2):** m, puan sayılarının 0,90 niceliğidir ve kitapta küçük çıkar
+  (tam veride 5); üst sıraları az puanlı, yüksek ortalamalı eserler doldurur. Popülerliğin zayıflığı
+  kısmen bu m seçiminin sonucudur.
 
 ### Performans ve doğruluk korumaları
 - `scoring.top_k` ve `top_neighbors` kısmi sıralamaya geçti (136k'da top_k 15 → 2 ms); tam stabil
