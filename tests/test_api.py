@@ -86,9 +86,12 @@ def test_openapi_lists_every_endpoint(client):
     assert expected <= set(paths)
 
 
-def test_book_endpoints_not_yet_implemented(client):
-    assert client.get("/search", params={"q": "x", "type": "book"}).status_code == 501
-    assert client.post("/recommend/books", json={"user_id": new_user()}).status_code == 501
+def test_book_endpoints_503_without_book_artifacts(db_path, tmp_path):
+    app = create_app(db_path=db_path, books_dir=tmp_path / "yok")
+    with TestClient(app) as c:
+        assert c.get("/search", params={"q": "x", "type": "book"}).status_code == 503
+        assert c.post("/recommend/books", json={"user_id": new_user()}).status_code == 503
+        assert set(c.get("/health").json()["models"]) == {"movies"}
 
 
 # --- Öneri ----------------------------------------------------------------------------------
@@ -189,7 +192,7 @@ SEED_SETS = [
 @pytest.mark.parametrize("seeds", SEED_SETS)
 def test_served_scores_equal_evaluate_scores(client, seeds):
     """/recommend/movies, ml.evaluate.user_scores ile aynı skorları ve sırayı vermeli."""
-    movies = client.app.state.movies
+    movies = client.app.state.models["movies"]
     body = [{"item_key": k, "rating": r} for k, r in seeds]
     out = recommend(client, new_user(), body, k=50)
 

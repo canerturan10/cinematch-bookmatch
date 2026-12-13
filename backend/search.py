@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
 
@@ -12,11 +13,16 @@ CANDIDATES = 50
 
 
 class TitleSearch:
-    def __init__(self, items: pd.DataFrame):
+    def __init__(self, items: pd.DataFrame, extra: str | None = None):
+        """extra: aranabilir ek sütun (kitapta `search_author`: "tolkien hobbit")."""
         years = items["year"].astype("object").where(items["year"].notna(), "")
         self.titles = items["search_title"].tolist()
+        extras = items[extra].fillna("").tolist() if extra else [""] * len(items)
         # Yıl da aranabilsin: "matrix 1999".
-        self.choices = [f"{t} {y}".strip() for t, y in zip(self.titles, years, strict=True)]
+        self.choices = [
+            " ".join(p for p in (t, e, str(y)) if p)
+            for t, e, y in zip(self.titles, extras, years, strict=True)
+        ]
         self.popularity = items["rating_count"].to_numpy(float)
 
     def search(self, query: str, limit: int) -> list[tuple[int, float]]:
@@ -24,9 +30,15 @@ class TitleSearch:
         q = make_search_title(query)
         if not q:
             return []
-        hits = process.extract(
-            q, self.choices, scorer=fuzz.WRatio, limit=CANDIDATES, score_cutoff=MIN_SCORE
-        )
+        # Katalog satır, sorgu sütun: cdist satırlar üzerinde paralelleşir (136k kitapta ~1,4 sn ->
+        # ~0,25 sn). Skorlar process.extract ile birebir aynıdır (WRatio simetrik; Faz 4 ölçümü).
+        scores = process.cdist(
+            self.choices, [q], scorer=fuzz.WRatio, workers=-1, score_cutoff=MIN_SCORE,
+            dtype=np.float32,
+        )[:, 0]  # fmt: skip
+        idx = np.flatnonzero(scores >= MIN_SCORE)
+        idx = idx[np.lexsort((idx, -scores[idx]))][:CANDIDATES]
+        hits = [(self.choices[i], float(scores[i]), int(i)) for i in idx]
 
         def rank(hit):
             _, score, i = hit

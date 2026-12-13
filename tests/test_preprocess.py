@@ -126,3 +126,37 @@ def test_temporal_split_order_and_sizes():
     for u in (1, 2):
         a, b, c = (d.loc[d["user_id"] == u, "timestamp"] for d in (train, val, test))
         assert a.max() < b.min() and b.max() < c.min()
+
+
+# --- Faz 4: OpenLibrary eşleştirmesi (ağ yok) --------------------------------------------
+def test_openlibrary_match_docs_uses_isbn_intersection():
+    from ml.enrich import match_docs
+
+    works = {"w1": ["0385504209", "0739302043"], "w2": ["0670894605"], "w3": ["0000000000"]}
+    docs = [
+        {"key": "/works/A", "isbn": ["0385504209"], "subject": ["x"] * 5, "cover_i": 1},
+        {"key": "/works/B", "isbn": ["0385504209", "0739302043"], "subject": ["y"], "cover_i": 2},
+        {"key": "/works/C", "isbn": ["0670894605"], "first_sentence": ["Hi."]},
+        {"key": "/works/junk", "isbn": ["1111111111"], "subject": ["z"]},
+    ]
+    out = match_docs(docs, works)
+    assert set(out) == {"w1", "w2"}  # w3 eşleşmedi, junk yok sayıldı
+    assert out["w1"]["ol_key"] == "/works/B"  # en çok ISBN örtüşmesi kazanır
+    assert out["w2"] == {
+        "status": "ok",
+        "ol_key": "/works/C",
+        "subjects": [],
+        "first_sentence": "Hi.",
+        "cover_id": None,
+    }
+
+
+def test_openlibrary_batches_respect_isbn_limit():
+    from ml.enrich import OPENLIBRARY_BATCH_ISBNS, OPENLIBRARY_MAX_ISBNS_PER_WORK, batches
+
+    works = {f"w{i}": [f"{i:09d}{j}" for j in range(i % 15 + 1)] for i in range(200)}
+    out = list(batches(works))
+    assert sorted(w for b in out for w in b) == sorted(works)
+    for b in out:
+        assert sum(len(v) for v in b.values()) <= OPENLIBRARY_BATCH_ISBNS
+        assert all(len(v) <= OPENLIBRARY_MAX_ISBNS_PER_WORK for v in b.values())

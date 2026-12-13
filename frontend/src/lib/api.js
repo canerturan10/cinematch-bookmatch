@@ -33,8 +33,9 @@ async function request(path, { method = "GET", body, signal } = {}) {
 }
 
 export const api = {
-  search: (q, userId, signal) =>
-    request(`/search?${new URLSearchParams({ q, type: "movie", limit: "8", user_id: userId })}`, {
+  health: () => request("/health"),
+  search: (q, type, userId, signal) =>
+    request(`/search?${new URLSearchParams({ q, type, limit: "8", user_id: userId })}`, {
       signal,
     }),
   interact: (userId, itemKey, kind, rating = null) =>
@@ -50,6 +51,6 @@ export const api = {
   history: (userId) => request(`/history/${userId}`),
   // seed_items boş: sunucu DB'deki etkileşimleri kullanır (§8), açık puan önceliği orada uygulanır.
   // VARSAYIM: Sayfada 20 öneri gösterilir (API varsayılanı 10).
-  recommendMovies: (userId, k = 20) =>
-    request("/recommend/movies", { method: "POST", body: { user_id: userId, k } }),
+  recommend: (path, userId, k = 20) =>
+    request(path, { method: "POST", body: { user_id: userId, k } }),
 };

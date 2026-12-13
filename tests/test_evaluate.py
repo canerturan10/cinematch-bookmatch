@@ -181,9 +181,9 @@ def test_cold_start_folds_remove_users_from_cf(synth, monkeypatch):
         excluded.append(set(users) - set(r["user_id"]))
         return real_fit(r, *a)
 
-    def scores(X, cf, items_u, ratings_u, alpha, svd_user=None):
+    def scores(X, cf, items_u, ratings_u, alpha, svd_user=None, domain=ev.config.MOVIES):
         calls.append((len(items_u), svd_user, alpha))
-        return real_us(X, cf, items_u, ratings_u, alpha, svd_user)
+        return real_us(X, cf, items_u, ratings_u, alpha, svd_user, domain)
 
     monkeypatch.setattr(ev, "fit_cf", fit)
     monkeypatch.setattr(ev, "user_scores", scores)
@@ -243,3 +243,17 @@ def test_validation_shortcut_matches_score_user(synth, n_seen):
     for alpha in ev.ALPHA_GRID:
         direct = ev.user_scores(X, cf, it, r, alpha, 1)
         np.testing.assert_allclose(ev.rescore(base, alpha, n_seen).hybrid, direct.hybrid)
+
+
+def test_book_metrics_match_config():
+    report = json.loads((config.REPORTS_DIR / "metrics.json").read_text(encoding="utf-8"))
+    books = report["domain"].get("books")
+    if books is None:
+        pytest.skip("kitap değerlendirmesi yok")
+    assert books["alpha"] == config.BOOK_ALPHA
+    assert books["tfidf_stop_words"] == config.BOOK_TFIDF_PARAMS["stop_words"]
+    assert books["svd_params"] == config.BOOK_SVD_PARAMS
+    assert books["fold_in_lambda"] == config.BOOK_FOLD_IN_LAMBDA
+    assert set(books["warm"]) == set(ev.MODELS)
+    assert len(books["validation"]["grid"]) == len(ev.ALPHA_GRID) * len(ev.STOP_WORDS_GRID)
+    assert books["split"]["min_ratings_per_book"] == config.MIN_RATINGS_PER_BOOK

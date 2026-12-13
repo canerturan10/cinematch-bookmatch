@@ -1,4 +1,4 @@
-"""Yüklü film artefaktları üzerinden öneri (CLAUDE.md §6, §8).
+"""Yüklü film/kitap artefaktları üzerinden öneri (CLAUDE.md §6, §8).
 
 Artefaktlar bir kez yüklenir; skorlama yalnızca ml.scoring ile yapılır (tek kaynak kuralı).
 α ve fold-in λ, değerlendirilen modelle aynı olsun diye meta.json'dan okunur.
@@ -23,13 +23,17 @@ class Scored:
     breakdown: dict
 
 
-class MovieRecommender:
-    prefix = "movie:"
-    r_min, r_max = config.MOVIE_RATING_MIN, config.MOVIE_RATING_MAX
-    default_like = config.MOVIE_DEFAULT_LIKE
+class Recommender:
+    """Bir alanın (film/kitap) artefaktları. Alt sınıflar `domain` ve `subtitle_column` verir."""
 
-    def __init__(self, directory: Path):
-        d = Path(directory)
+    domain: config.Domain
+    subtitle_column: str
+
+    def __init__(self, directory: Path | None = None):
+        dom = self.domain
+        self.prefix, self.default_like = dom.prefix, dom.default_like
+        self.r_min, self.r_max = dom.rating_min, dom.rating_max
+        d = Path(directory or dom.directory)
         self.meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
         if self.meta.get("alpha") is None:
             raise RuntimeError("meta.json'da α yok; önce: .\\tasks.ps1 evaluate; train")
@@ -46,18 +50,18 @@ class MovieRecommender:
         self.alpha = float(self.meta["alpha"])
         self.fold_in_lambda = float(self.meta["params"]["fold_in_lambda"])
         self._check_config()
-        self.version = f"movies@{self.meta['trained_at']}"
+        self.version = f"{dom.name}@{self.meta['trained_at']}"
         self._summaries = self._build_summaries()
 
     def _check_config(self) -> None:
         """Artefakt (meta.json) ile config ayrışmışsa başlatmayı reddeder: değerlendirilen ve
         sunulan model aynı ayarları kullanmalı (§3 tek kaynak). Çözüm: .\\tasks.ps1 train."""
-        p = self.meta["params"]
+        p, dom = self.meta["params"], self.domain
         pairs = {
-            "alpha": (self.alpha, config.ALPHA),
-            "fold_in_lambda": (self.fold_in_lambda, config.FOLD_IN_LAMBDA),
-            "svd": (p["svd"], config.SVD_PARAMS),
-            "tfidf": (p["tfidf"], config.TFIDF_PARAMS),
+            "alpha": (self.alpha, dom.alpha),
+            "fold_in_lambda": (self.fold_in_lambda, dom.fold_in_lambda),
+            "svd": (p["svd"], dom.svd_params),
+            "tfidf": (p["tfidf"], dom.tfidf_params),
             "popularity_m_quantile": (p["popularity_m_quantile"], config.POPULARITY_M_QUANTILE),
         }
         bad = {k: v for k, v in pairs.items() if v[0] != v[1]}
@@ -68,10 +72,13 @@ class MovieRecommender:
         return len(self.items)
 
     def _build_summaries(self) -> list[dict]:
-        years = self.items["year"].astype("object").where(self.items["year"].notna(), None)
-        covers = (
-            self.items["cover_url"].astype("object").where(self.items["cover_url"].notna(), None)
-        )
+        def nullable(col: str) -> list:
+            if col not in self.items:
+                return [None] * len(self.items)
+            c = self.items[col].astype("object")
+            return c.where(c.notna(), None).tolist()
+
+        subtitles = self.items[self.subtitle_column].fillna("").astype(str)
         return [
             {
                 "item_key": k,
@@ -79,13 +86,15 @@ class MovieRecommender:
                 "year": None if y is None else int(y),
                 "subtitle": g,
                 "cover_url": c,
+                "isbn": i,
             }
-            for k, t, y, g, c in zip(
+            for k, t, y, g, c, i in zip(
                 self.items["item_key"],
                 self.items["display_title"],
-                years,
-                self.items["genres"],
-                covers,
+                nullable("year"),
+                subtitles,
+                nullable("cover_url"),
+                nullable("cover_isbn"),
                 strict=True,
             )
         ]
@@ -137,7 +146,7 @@ class MovieRecommender:
             fold_in_lambda=self.fold_in_lambda,
             cold_start_threshold=config.COLD_START_THRESHOLD,
             min_fold_in_items=config.MIN_SVD_ITEMS_FOR_FOLD_IN,
-            like_min=config.MOVIE_RELEVANT_MIN,
+            like_min=self.domain.relevant_min,
         )
         order = scoring.top_k(s.hybrid, np.concatenate([items, extra]), k)
         strategy = "warm" if len(np.unique(items)) >= config.COLD_START_THRESHOLD else "cold_start"
@@ -160,3 +169,13 @@ class MovieRecommender:
         idx, val = self.nb_indices[index], self.nb_scores[index]
         keep = idx >= 0
         return list(zip(idx[keep][:k].tolist(), val[keep][:k].tolist(), strict=True))
+
+
+class MovieRecommender(Recommender):
+    domain = config.MOVIES
+    subtitle_column = "genres"
+
+
+class BookRecommender(Recommender):
+    domain = config.BOOKS
+    subtitle_column = "author"

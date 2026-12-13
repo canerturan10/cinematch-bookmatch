@@ -5,16 +5,14 @@ import RecommendationCard from "./components/RecommendationCard.jsx";
 import SearchBox from "./components/SearchBox.jsx";
 import Stars from "./components/Stars.jsx";
 import { api, getUserId } from "./lib/api.js";
+import { DOMAINS, ratingToStars } from "./lib/domains.js";
 import { collapseHistory, MIN_SELECTIONS } from "./lib/history.js";
-
-const TABS = [
-  { id: "movie", label: "Film" },
-  { id: "book", label: "Kitap", disabled: true, note: "Faz 4" },
-];
 
 export default function App() {
   const userId = useMemo(() => getUserId(), []);
   const [tab, setTab] = useState("movie");
+  const [available, setAvailable] = useState({ movie: true, book: true });
+  const domain = DOMAINS[tab];
   const [entries, setEntries] = useState([]);
   const [recs, setRecs] = useState(null);
   const [loadingRecs, setLoadingRecs] = useState(false);
@@ -25,23 +23,37 @@ export default function App() {
   // DB tek doğruluk kaynağı: her etkileşimden sonra geçmiş ve öneriler sunucudan yeniden okunur.
   const refresh = useCallback(async () => {
     const hist = await api.history(userId);
-    const collapsed = collapseHistory(hist.items);
+    const collapsed = collapseHistory(hist.items, domain.prefix);
     setEntries(collapsed);
     if (collapsed.length >= MIN_SELECTIONS) {
       setLoadingRecs(true);
       try {
-        setRecs(await api.recommendMovies(userId));
+        setRecs(await api.recommend(domain.recommendPath, userId));
       } finally {
         setLoadingRecs(false);
       }
     } else {
       setRecs(null);
     }
-  }, [userId]);
+  }, [userId, domain]);
 
   useEffect(() => {
+    setRecs(null);
+    setError(null);
     refresh().catch((e) => setError(e.message));
   }, [refresh]);
+
+  // Kitap modeli yüklü değilse (artefakt yok) sekme devre dışı kalır.
+  useEffect(() => {
+    api
+      .health()
+      .then((h) =>
+        setAvailable(
+          Object.fromEntries(Object.values(DOMAINS).map((d) => [d.id, d.healthKey in h.models])),
+        ),
+      )
+      .catch(() => {});
+  }, []);
 
   const act = async (fn) => {
     setBusy(true);
@@ -58,7 +70,8 @@ export default function App() {
 
   const selectedKeys = useMemo(() => new Set(entries.map((e) => e.item_key)), [entries]);
   const onSelect = (hit) => act(() => api.interact(userId, hit.item_key, "select"));
-  const onRate = (key, rating) => act(() => api.interact(userId, key, "rating", rating));
+  const onRate = (key, stars) =>
+    act(() => api.interact(userId, key, "rating", stars * domain.starValue));
   const onLike = (rec) => act(() => api.interact(userId, rec.item_key, "like"));
   const onRemove = (key) => act(() => api.removeItem(userId, key));
   const remaining = Math.max(0, MIN_SELECTIONS - entries.length);
@@ -72,13 +85,14 @@ export default function App() {
             <span className="text-content">Book</span>Match
           </h1>
           <nav className="flex gap-1" aria-label="Alan">
-            {TABS.map((t) => (
+            {Object.values(DOMAINS).map((t) => (
               <button
                 key={t.id}
                 type="button"
-                disabled={t.disabled}
+                disabled={!available[t.id]}
+                aria-pressed={tab === t.id}
                 onClick={() => setTab(t.id)}
-                title={t.note ? `${t.label}: ${t.note}'te eklenecek` : undefined}
+                title={available[t.id] ? undefined : `${t.label} modeli yüklü değil`}
                 className={`rounded px-3 py-1.5 text-sm ${tab === t.id ? "bg-ink-700 text-white" : "text-zinc-400 hover:text-white"} disabled:cursor-not-allowed disabled:opacity-40`}
               >
                 {t.label}
@@ -97,7 +111,12 @@ export default function App() {
 
       <main className="mx-auto max-w-6xl space-y-8 px-4 py-8">
         <section className="space-y-4">
-          <SearchBox userId={userId} selectedKeys={selectedKeys} onSelect={onSelect} />
+          <SearchBox
+            domain={domain}
+            userId={userId}
+            selectedKeys={selectedKeys}
+            onSelect={onSelect}
+          />
           {error && (
             <p role="alert" className="rounded bg-collab/10 px-3 py-2 text-sm text-collab">
               {error}
@@ -123,7 +142,11 @@ export default function App() {
                   <div className="truncate text-xs" title={e.item?.title}>
                     {e.item?.title ?? e.item_key}
                   </div>
-                  <Stars value={e.rating} disabled={busy} onChange={(n) => onRate(e.item_key, n)} />
+                  <Stars
+                    value={ratingToStars(e.rating, domain)}
+                    disabled={busy}
+                    onChange={(n) => onRate(e.item_key, n)}
+                  />
                 </li>
               ))}
             </ul>
@@ -143,8 +166,10 @@ export default function App() {
           </div>
           {remaining > 0 ? (
             <div className="rounded-lg border border-dashed border-ink-700 p-10 text-center text-zinc-400">
-              Öneriler için {remaining} film daha seç ({entries.length}/{MIN_SELECTIONS}).
-              <div className="mt-1 text-xs text-zinc-600">Puan vermezsen “beğendim” (4,5★) sayılır.</div>
+              Öneriler için {remaining} {domain.noun} daha seç ({entries.length}/{MIN_SELECTIONS}).
+              <div className="mt-1 text-xs text-zinc-600">
+                Puan vermezsen “beğendim” ({domain.defaultLikeText}) sayılır.
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
@@ -156,7 +181,9 @@ export default function App() {
         </section>
       </main>
 
-      {panelOpen && <HistoryPanel entries={entries} onClose={() => setPanelOpen(false)} />}
+      {panelOpen && (
+        <HistoryPanel domain={domain} entries={entries} onClose={() => setPanelOpen(false)} />
+      )}
     </div>
   );
 }

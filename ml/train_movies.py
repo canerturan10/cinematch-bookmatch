@@ -47,9 +47,12 @@ def movie_text(items: pd.DataFrame) -> pd.Series:
     return genres + " " + tags + " " + items["overview"]
 
 
-def build_tfidf(text: pd.Series, **overrides) -> tuple[TfidfVectorizer, sparse.csr_matrix]:
-    """config.TFIDF_PARAMS ile; overrides yalnızca doğrulamadaki denemeler içindir (evaluate.py)."""
-    vec = TfidfVectorizer(norm="l2", dtype=np.float32, **(config.TFIDF_PARAMS | overrides))
+def build_tfidf(
+    text: pd.Series, params: dict | None = None, **overrides
+) -> tuple[TfidfVectorizer, sparse.csr_matrix]:
+    """Alanın TF-IDF ayarlarıyla (varsayılan film); overrides yalnızca doğrulama denemeleri için."""
+    base = config.TFIDF_PARAMS if params is None else params
+    vec = TfidfVectorizer(norm="l2", dtype=np.float32, **(base | overrides))
     return vec, vec.fit_transform(text).tocsr()
 
 
@@ -62,17 +65,17 @@ def encode(ratings: pd.DataFrame, users: pd.Index, items: pd.Index):
 
 
 # --- Hiperparametre seçimi (yalnızca doğrulama seti) ---------------------------
-def rmse(pred: np.ndarray, truth: np.ndarray) -> float:
-    clipped = np.clip(pred, config.MOVIE_RATING_MIN, config.MOVIE_RATING_MAX)
+def rmse(pred: np.ndarray, truth: np.ndarray, domain: config.Domain = config.MOVIES) -> float:
+    clipped = np.clip(pred, domain.rating_min, domain.rating_max)
     return float(np.sqrt(np.mean((clipped - truth) ** 2)))
 
 
-def _grid_job(params: dict, train, val, shape) -> list[dict]:
+def _grid_job(params: dict, train, val, shape, domain: config.Domain = config.MOVIES) -> list[dict]:
     rows = []
 
     def on_epoch(epoch: int, model: scoring.SVDModel) -> None:
         if epoch % EPOCH_STEP == 0:
-            score = rmse(model.predict(val[0], val[1]), val[2])
+            score = rmse(model.predict(val[0], val[1]), val[2], domain)
             rows.append({**params, "n_epochs": epoch, "rmse": score})
 
     try:
@@ -84,7 +87,9 @@ def _grid_job(params: dict, train, val, shape) -> list[dict]:
     return rows
 
 
-def tune_fold_in(model: scoring.SVDModel, train, val) -> pd.DataFrame:
+def tune_fold_in(
+    model: scoring.SVDModel, train, val, domain: config.Domain = config.MOVIES
+) -> pd.DataFrame:
     """Kullanıcı başına rastgele 3 ve 5 train puanıyla fold-in, doğrulama RMSE'si."""
     rng = np.random.default_rng(config.SEED)
     (tu, ti, tr), (vu, vi, vr) = train, val
@@ -101,7 +106,7 @@ def tune_fold_in(model: scoring.SVDModel, train, val) -> pd.DataFrame:
             for s, r, q, _ in cases
         ]
         truth = np.concatenate([c[3] for c in cases])
-        rows.append({"lambda": lam, "rmse": rmse(np.concatenate(preds), truth)})
+        rows.append({"lambda": lam, "rmse": rmse(np.concatenate(preds), truth, domain)})
     return pd.DataFrame(rows).sort_values("rmse", ignore_index=True)
 
 

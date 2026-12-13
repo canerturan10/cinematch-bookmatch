@@ -4,6 +4,7 @@ Sayısal eşikler ve hiperparametreler burada tutulur. Deneyle belirlenecek
 olanlar ilgili fazda doldurulur ve gerekçesi docs/decisions.md'ye yazılır.
 """
 
+from dataclasses import dataclass
 from pathlib import Path
 
 SEED = 42
@@ -70,14 +71,59 @@ POPULARITY_M_QUANTILE = 0.90
 # Elle değiştirilmez; tests/test_evaluate.py metrics.json ile eşleştiğini denetler.
 ALPHA = 0.4
 
-# --- Kitap seyreklik filtresi (§5.3) — Faz 4'te deneyle belirlenir ----------
-MIN_RATINGS_PER_BOOK = None
-MIN_RATINGS_PER_USER = None
+# --- Kitap seyreklik filtresi (§5.3) — Faz 4'te deneyle seçildi -------------
+# python -m ml.preprocess_books (N, M) tablosu basar; seçim ve gerekçe: docs/decisions.md Faz 4.
+MIN_RATINGS_PER_BOOK = 10
+MIN_RATINGS_PER_USER = 5
+SPARSITY_GRID = [(n, m) for n in (5, 10, 20, 30, 50) for m in (3, 5, 10, 20)]
+
+# --- OpenLibrary (§6.2, offline zenginleştirme) -------------------------------
+OPENLIBRARY_CACHE = EXTERNAL_DIR / "openlibrary"
+OPENLIBRARY_COVER_BASE = "https://covers.openlibrary.org/b/id"  # cover ID: hız sınırı yok
 
 # --- SVD (§6.3) — film; doğrulama setinde seçildi (docs/decisions.md, Faz 1a) ---
 SVD_PARAMS = {"n_factors": 150, "lr": 0.01, "reg": 0.1, "n_epochs": 50}
 FOLD_IN_LAMBDA = 2.0
 
+# --- Kitap modeli (§6.3, §6.5) — Faz 4'te yalnızca doğrulama setinde seçilir ----------
+# python -m ml.train_books --tune (SVD, λ) ve python -m ml.evaluate (α, stop_words).
+BOOK_TFIDF_PARAMS = {
+    "min_df": 2,
+    "max_features": 50_000,
+    "sublinear_tf": True,
+    "stop_words": "english",
+}
+BOOK_SVD_PARAMS = {"n_factors": 10, "lr": 0.005, "reg": 0.1, "n_epochs": 30}
+BOOK_FOLD_IN_LAMBDA = 5.0
+# Faz 4'te doğrulama setinde hybrid P@10'a göre seçildi (python -m ml.evaluate).
+BOOK_ALPHA = 0.3
+
 # --- Değerlendirme (§7) ------------------------------------------------------
 TEST_FRACTION = 0.2
 VALIDATION_FRACTION = 0.1
+
+
+# --- Alan tanımları: eğitim, değerlendirme ve backend aynı değerleri buradan okur --------
+@dataclass(frozen=True, eq=False)
+class Domain:
+    name: str  # "movies" | "books"
+    prefix: str  # item_key öneki
+    directory: Path
+    rating_min: float
+    rating_max: float
+    default_like: float
+    relevant_min: float
+    alpha: float | None
+    svd_params: dict
+    fold_in_lambda: float
+    tfidf_params: dict
+
+
+MOVIES = Domain(
+    "movies", "movie:", MOVIES_DIR, MOVIE_RATING_MIN, MOVIE_RATING_MAX, MOVIE_DEFAULT_LIKE,
+    MOVIE_RELEVANT_MIN, ALPHA, SVD_PARAMS, FOLD_IN_LAMBDA, TFIDF_PARAMS,
+)  # fmt: skip
+BOOKS = Domain(
+    "books", "book:", BOOKS_DIR, BOOK_RATING_MIN, BOOK_RATING_MAX, BOOK_DEFAULT_LIKE,
+    BOOK_RELEVANT_MIN, BOOK_ALPHA, BOOK_SVD_PARAMS, BOOK_FOLD_IN_LAMBDA, BOOK_TFIDF_PARAMS,
+)  # fmt: skip

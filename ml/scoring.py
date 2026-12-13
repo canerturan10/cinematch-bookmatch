@@ -172,11 +172,30 @@ def top_neighbors(X: sparse.csr_matrix, k: int, chunk: int = 512) -> tuple[np.nd
         block = (X[start : start + chunk] @ Xt).toarray()
         rows = np.arange(len(block))
         block[rows, start + rows] = -1.0  # öğenin kendisi
-        idx = np.argsort(-block, axis=1, kind="stable")[:, :k]
+        idx = _row_top_k(block, k)
         val = np.clip(np.take_along_axis(block, idx, axis=1), 0.0, 1.0)
         indices[start : start + len(block)] = np.where(val > 0, idx, -1)
         scores[start : start + len(block)] = val
     return indices, scores
+
+
+def _row_top_k(block: np.ndarray, k: int) -> np.ndarray:
+    """Satır başına `np.argsort(-block, kind="stable")[:, :k]` ile aynı sonuç, kısmi sıralamayla.
+
+    Sınırda pozitif eşitlik varsa (hangi öğenin gireceği indekse bağlı) o satır tam sıralanır;
+    benzerliği 0 olan yerlerin sırası önemsizdir, çünkü top_neighbors onları -1 yapar.
+    """
+    if k >= block.shape[1]:
+        return np.argsort(-block, axis=1, kind="stable")[:, :k]
+    idx = np.argpartition(-block, k - 1, axis=1)[:, :k]
+    val = np.take_along_axis(block, idx, axis=1)
+    order = np.lexsort((idx, -val), axis=-1)
+    idx = np.take_along_axis(idx, order, axis=1)
+    kth = np.take_along_axis(val, order, axis=1)[:, -1:]
+    ambiguous = (kth[:, 0] > 0) & ((block >= kth).sum(axis=1) > k)
+    for r in np.flatnonzero(ambiguous):
+        idx[r] = np.argsort(-block[r], kind="stable")[:k]
+    return idx
 
 
 # --- Hibrit (§6.5) ---------------------------------------------------------------
@@ -294,5 +313,12 @@ def top_k(scores: np.ndarray, exclude: np.ndarray, k: int) -> np.ndarray:
     """En yüksek skorlu k öğe; `exclude` (etkileşilenler) çıkarılır, eşitlikte küçük indeks."""
     s = np.array(scores, dtype=float)
     s[np.asarray(exclude, dtype=np.int64)] = -np.inf
-    order = np.argsort(-s, kind="stable")[:k]
+    if 0 < k < len(s):
+        # Kısmi sıralama: k. en büyük değer ve ona eşit/büyük adaylar (artan indeksle) stabil
+        # sıralanır; tam stabil argsort ile aynı sonucu verir (tests/test_scoring.py).
+        threshold = -np.partition(-s, k - 1)[k - 1]
+        candidates = np.flatnonzero(s >= threshold)
+        order = candidates[np.argsort(-s[candidates], kind="stable")][:k]
+    else:
+        order = np.argsort(-s, kind="stable")[:k]
     return order[np.isfinite(s[order])]

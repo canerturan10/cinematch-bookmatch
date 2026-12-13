@@ -4,9 +4,9 @@ import Cover from "./Cover.jsx";
 
 const KIND_LABEL = { select: "seçildi", rating: "puanlandı", like: "beğenildi" };
 
-export default function HistoryPanel({ entries, onClose }) {
+export default function HistoryPanel({ domain, entries, onClose }) {
   const [tab, setTab] = useState("history");
-  const shown = (tab === "liked" ? entries.filter((e) => isLiked(e)) : entries)
+  const shown = (tab === "liked" ? entries.filter((e) => isLiked(e, domain.likeMin)) : entries)
     .slice()
     .sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
   return (
@@ -37,7 +37,7 @@ export default function HistoryPanel({ entries, onClose }) {
         <ul className="flex-1 divide-y divide-ink-800 overflow-auto">
           {shown.length === 0 && (
             <li className="p-6 text-center text-sm text-zinc-500">
-              {tab === "liked" ? "Henüz beğenilen film yok." : "Henüz etkileşim yok."}
+              {tab === "liked" ? `Henüz beğenilen ${domain.noun} yok.` : "Henüz etkileşim yok."}
             </li>
           )}
           {shown.map((e) => (
@@ -49,7 +49,8 @@ export default function HistoryPanel({ entries, onClose }) {
                 <div className="truncate text-sm">{e.item?.title ?? e.item_key}</div>
                 <div className="text-xs text-zinc-500">
                   {[...e.kinds].map((k) => KIND_LABEL[k]).join(" · ")}
-                  {e.rating != null && ` · ${e.rating}★`}
+                  {e.rating != null &&
+                    (domain.starValue === 1 ? ` · ${e.rating}★` : ` · ${e.rating}/10`)}
                 </div>
               </div>
             </li>

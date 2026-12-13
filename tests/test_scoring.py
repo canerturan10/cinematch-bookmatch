@@ -296,3 +296,43 @@ def test_top_k_excludes_seen():
 
 def test_top_k_never_returns_seen_when_k_is_large():
     assert scoring.top_k(np.array([0.9, 0.8]), np.array([0]), 10).tolist() == [1]
+
+
+# --- Faz 4: kısmi sıralama eşdeğerliği (büyük katalog için hızlandırma) -------------------
+def _reference_top_k(scores, exclude, k):
+    s = np.array(scores, dtype=float)
+    s[np.asarray(exclude, dtype=np.int64)] = -np.inf
+    order = np.argsort(-s, kind="stable")[:k]
+    return order[np.isfinite(s[order])]
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_top_k_matches_full_stable_sort(seed):
+    rng = np.random.default_rng(seed)
+    n = int(rng.integers(1, 300))
+    # Bol eşitlik: az sayıda farklı değer.
+    s = rng.integers(0, 6, n) / 5.0
+    exclude = rng.choice(n, int(rng.integers(0, n + 1)), replace=False)
+    for k in (1, 5, 10, n - 1, n, n + 3):
+        if k < 1:
+            continue
+        got = scoring.top_k(s, exclude, k)
+        assert got.tolist() == _reference_top_k(s, exclude, k).tolist()
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_top_neighbors_matches_full_stable_sort(seed):
+    rng = np.random.default_rng(seed)
+    dense = (rng.random((60, 12)) < 0.3) * rng.integers(1, 3, (60, 12))
+    X = sparse.csr_matrix(dense.astype(np.float32))
+    norms = np.sqrt(X.multiply(X).sum(axis=1)).A1
+    norms[norms == 0] = 1
+    X = sparse.csr_matrix(X.multiply(1 / norms[:, None]))
+    k = 7
+    idx, val = scoring.top_neighbors(X, k, chunk=16)
+    block = (X @ X.T).toarray()
+    np.fill_diagonal(block, -1.0)
+    ref = np.argsort(-block, axis=1, kind="stable")[:, :k]
+    ref_val = np.clip(np.take_along_axis(block, ref, axis=1), 0, 1)
+    np.testing.assert_array_equal(idx, np.where(ref_val > 0, ref, -1))
+    np.testing.assert_allclose(val, ref_val, atol=1e-6)

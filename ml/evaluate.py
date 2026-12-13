@@ -1,4 +1,7 @@
-"""Film değerlendirmesi (CLAUDE.md §7). Çalıştırma: python -m ml.evaluate -> reports/metrics.json
+"""Film ve kitap değerlendirmesi (CLAUDE.md §7). python -m ml.evaluate -> reports/metrics.json
+
+Kitap farkları: kullanıcı bazlı rastgele ayrım; değerlendirme kitlesi, seyreklik filtresi train
+üzerinde yeniden kurulduğunda kalan SVD kullanıcılarıdır; aday kümesi tüm katalogdur (136k).
 
 Akış
 1. Kullanıcı bazlı zamansal ayrım (ml.splits): train | doğrulama | test.
@@ -19,6 +22,7 @@ Skorlama yalnızca ml.scoring ile yapılır (tek kaynak kuralı).
 from __future__ import annotations
 
 import json
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,7 +35,9 @@ from threadpoolctl import threadpool_limits
 from ml import config, scoring
 from ml.enrich import load_cache
 from ml.preprocess_movies import load_raw, top_tags
-from ml.splits import temporal_split
+from ml.splits import random_split, temporal_split
+from ml.train_books import book_text, cf_part
+from ml.train_books import load_clean as load_books
 from ml.train_movies import build_tfidf, encode, movie_text, rmse
 
 MODELS = ("popularity", "content_only", "svd_only", "hybrid")
@@ -58,8 +64,8 @@ def ranking_metrics(recommended: np.ndarray, relevant: np.ndarray) -> dict[str, 
     }
 
 
-def mae(pred: np.ndarray, truth: np.ndarray) -> float:
-    clipped = np.clip(pred, config.MOVIE_RATING_MIN, config.MOVIE_RATING_MAX)
+def mae(pred: np.ndarray, truth: np.ndarray, domain: config.Domain = config.MOVIES) -> float:
+    clipped = np.clip(pred, domain.rating_min, domain.rating_max)
     return float(np.mean(np.abs(clipped - truth)))
 
 
@@ -110,10 +116,19 @@ class CF:
     popularity: np.ndarray  # puan ölçeğinde
 
 
-def fit_cf(ratings: pd.DataFrame, users: pd.Index, keys: pd.Index) -> CF:
-    u, i, r = encode(ratings, users, keys)
-    svd = scoring.svd_fit(u, i, r, len(users), len(keys), seed=config.SEED, **config.SVD_PARAMS)
-    pop = scoring.weighted_popularity(i, r, len(keys), config.POPULARITY_M_QUANTILE)
+def fit_cf(
+    ratings: pd.DataFrame,
+    users: pd.Index,
+    keys: pd.Index,
+    domain: config.Domain = config.MOVIES,
+    cf_ratings: pd.DataFrame | None = None,
+) -> CF:
+    """SVD `cf_ratings` ile (kitap: seyreklik filtresinden geçenler; film: hepsi), popülerlik
+    tüm `ratings` ile kurulur."""
+    u, i, r = encode(ratings if cf_ratings is None else cf_ratings, users, keys)
+    svd = scoring.svd_fit(u, i, r, len(users), len(keys), seed=config.SEED, **domain.svd_params)
+    pi, pr = keys.get_indexer(ratings["item_key"]), ratings["rating"].to_numpy(float)
+    pop = scoring.weighted_popularity(pi, pr, len(keys), config.POPULARITY_M_QUANTILE)
     return CF(svd, pop)
 
 
@@ -125,12 +140,16 @@ def history(ratings: pd.DataFrame, keys: pd.Index) -> dict[int, tuple[np.ndarray
     return out
 
 
-def relevant_items(target: pd.DataFrame, keys: pd.Index) -> dict[int, np.ndarray]:
-    rel = target[target["rating"] >= config.MOVIE_RELEVANT_MIN]
+def relevant_items(
+    target: pd.DataFrame, keys: pd.Index, domain: config.Domain = config.MOVIES
+) -> dict[int, np.ndarray]:
+    rel = target[target["rating"] >= domain.relevant_min]
     return {u: keys.get_indexer(g["item_key"]) for u, g in rel.groupby("user_id", sort=True)}
 
 
-def user_scores(X, cf: CF, items, ratings, alpha: float, svd_user=None) -> scoring.HybridScores:
+def user_scores(
+    X, cf: CF, items, ratings, alpha: float, svd_user=None, domain: config.Domain = config.MOVIES
+) -> scoring.HybridScores:
     return scoring.score_user(
         X,
         cf.svd,
@@ -138,18 +157,20 @@ def user_scores(X, cf: CF, items, ratings, alpha: float, svd_user=None) -> scori
         items,
         ratings,
         alpha=alpha,
-        r_min=config.MOVIE_RATING_MIN,
-        r_max=config.MOVIE_RATING_MAX,
-        fold_in_lambda=config.FOLD_IN_LAMBDA,
+        r_min=domain.rating_min,
+        r_max=domain.rating_max,
+        fold_in_lambda=domain.fold_in_lambda,
         cold_start_threshold=config.COLD_START_THRESHOLD,
         min_fold_in_items=config.MIN_SVD_ITEMS_FOR_FOLD_IN,
-        like_min=config.MOVIE_RELEVANT_MIN,
+        like_min=domain.relevant_min,
         svd_user=svd_user,
     )
 
 
-def model_scores(s: scoring.HybridScores, cf: CF) -> dict[str, np.ndarray]:
-    pop = scoring.normalize_rating(cf.popularity, config.MOVIE_RATING_MIN, config.MOVIE_RATING_MAX)
+def model_scores(
+    s: scoring.HybridScores, cf: CF, domain: config.Domain = config.MOVIES
+) -> dict[str, np.ndarray]:
+    pop = scoring.normalize_rating(cf.popularity, domain.rating_min, domain.rating_max)
     return {
         "popularity": pop,
         "content_only": s.cb_score,
@@ -166,59 +187,79 @@ def rescore(base: scoring.HybridScores, alpha: float, n_seen: int) -> scoring.Hy
     return scoring.combine(base.cb_score, base.cf_score, base.cf_source, a_eff)
 
 
+def alpha_rows(X, cf, seen, relevant, users, n_items, stop, domain) -> list[dict]:
+    """Bir TF-IDF ayarı için α ızgarasının doğrulama satırları (hybrid, warm)."""
+    svd_row = {u: j for j, u in enumerate(users)}
+    acc = {a: Accumulator(n_items) for a in ALPHA_GRID}
+    for user, rel in relevant.items():
+        items_u, ratings_u = seen[user]
+        base = user_scores(X, cf, items_u, ratings_u, 0.0, svd_row[user], domain)
+        for a in ALPHA_GRID:
+            s = rescore(base, a, len(np.unique(items_u)))
+            acc[a].add("hybrid", scoring.top_k(s.hybrid, items_u, TOP_N), rel)
+    return [{"stop_words": stop, "alpha": a, **acc[a].result()["hybrid"]} for a in ALPHA_GRID]
+
+
+def choose(table: list[dict], n_users: int, n_val_users: int) -> dict:
+    best = max(table, key=lambda r: r["precision@10"])  # eşitlikte ızgaradaki ilk satır
+    return {
+        "alpha": best["alpha"],
+        "stop_words": best["stop_words"],
+        "users": n_users,
+        "excluded": n_val_users - n_users,
+    }
+
+
 def select_on_validation(items, keys, users, tags, train, val, test) -> tuple[dict, list[dict]]:
     cf = fit_cf(train, users, keys)
     clean_tags = filter_tags(tags, train, pd.concat([val, test]))
     seen, relevant = history(train, keys), relevant_items(val, keys)
-    svd_row = {u: j for j, u in enumerate(users)}
     table = []
     for stop in STOP_WORDS_GRID:
         X = content_matrix(items, clean_tags, stop)
-        acc = {a: Accumulator(len(keys)) for a in ALPHA_GRID}
-        for user, rel in relevant.items():
-            items_u, ratings_u = seen[user]
-            base = user_scores(X, cf, items_u, ratings_u, 0.0, svd_row[user])
-            for a in ALPHA_GRID:
-                s = rescore(base, a, len(np.unique(items_u)))
-                acc[a].add("hybrid", scoring.top_k(s.hybrid, items_u, TOP_N), rel)
-        for a in ALPHA_GRID:
-            m = acc[a].result()["hybrid"]
-            table.append({"stop_words": stop, "alpha": a, **m})
-    best = max(table, key=lambda r: r["precision@10"])  # eşitlikte ızgaradaki ilk satır
-    chosen = {
-        "alpha": best["alpha"],
-        "stop_words": best["stop_words"],
-        "users": len(relevant),
-        "excluded": int(val["user_id"].nunique()) - len(relevant),
-    }
-    return chosen, table
+        table += alpha_rows(X, cf, seen, relevant, users, len(keys), stop, config.MOVIES)
+    return choose(table, len(relevant), int(val["user_id"].nunique())), table
 
 
 # --- Test -----------------------------------------------------------------------------
-def evaluate_warm(X, cf, seen, relevant, users, alpha, n_items) -> dict:
+def evaluate_warm(
+    X, cf, seen, relevant, users, alpha, n_items, domain: config.Domain = config.MOVIES
+) -> dict:
     acc = Accumulator(n_items)
     svd_row = {u: j for j, u in enumerate(users)}
     for user, rel in relevant.items():
         items_u, ratings_u = seen[user]
-        s = user_scores(X, cf, items_u, ratings_u, alpha, svd_row[user])
-        for model, scores in model_scores(s, cf).items():
+        s = user_scores(X, cf, items_u, ratings_u, alpha, svd_row[user], domain)
+        for model, scores in model_scores(s, cf, domain).items():
             acc.add(model, scoring.top_k(scores, items_u, TOP_N), rel)
     return acc.result()
 
 
-def evaluate_cold(X, full_train, seen, relevant, users, keys, alpha) -> dict[str, dict]:
+def evaluate_cold(
+    X,
+    full_train,
+    seen,
+    relevant,
+    users,
+    keys,
+    alpha,
+    domain: config.Domain = config.MOVIES,
+    cf_train: pd.DataFrame | None = None,
+) -> dict[str, dict]:
     rng = np.random.default_rng(config.SEED)
     order = rng.permutation(np.array(sorted(relevant)))
     folds = np.array_split(order, COLD_FOLDS)
     acc = {n: Accumulator(len(keys)) for n in COLD_SIZES}
     for fold in folds:
-        cf = fit_cf(full_train[~full_train["user_id"].isin(fold)], users, keys)
+        keep = ~full_train["user_id"].isin(fold)
+        cf_rest = None if cf_train is None else cf_train[~cf_train["user_id"].isin(fold)]
+        cf = fit_cf(full_train[keep], users, keys, domain, cf_rest)
         for user in sorted(fold):
             items_u, ratings_u = seen[user]
             for n in COLD_SIZES:
                 pick = rng.choice(len(items_u), n, replace=False)
-                s = user_scores(X, cf, items_u[pick], ratings_u[pick], alpha)
-                for model, scores in model_scores(s, cf).items():
+                s = user_scores(X, cf, items_u[pick], ratings_u[pick], alpha, None, domain)
+                for model, scores in model_scores(s, cf, domain).items():
                     # Aday kümesi warm ile aynı: train'de görülen her şey hariç.
                     acc[n].add(model, scoring.top_k(scores, items_u, TOP_N), relevant[user])
     return {f"cold_start_{n}": acc[n].result() for n in COLD_SIZES}
@@ -284,20 +325,98 @@ def evaluate_movies() -> dict:
     return result
 
 
-def main() -> None:
-    # Küçük matris işlemlerinde (fold-in 150×150 çözüm, mini-batch SGD) OpenBLAS'ın çok iş
+def evaluate_books() -> dict:
+    d = config.BOOKS
+    items, ratings = load_books()
+    keys = pd.Index(items["item_key"])
+    text = book_text(items)
+    train, val, test = random_split(ratings)
+
+    def population(train_part: pd.DataFrame, target: pd.DataFrame):
+        """SVD kullanıcıları (filtre train üzerinde kurulur), geçmişleri ve ilgili öğeleri."""
+        cf_train = cf_part(train_part)
+        users = pd.Index(sorted(cf_train["user_id"].unique()))
+        seen = history(train_part[train_part["user_id"].isin(users)], keys)
+        relevant = relevant_items(target[target["user_id"].isin(users)], keys, d)
+        return cf_train, users, seen, relevant
+
+    # Doğrulama: yalnızca train; test hiç okunmaz.
+    cf_train, users, seen, relevant = population(train, val)
+    cf = fit_cf(train, users, keys, d, cf_train)
+    table = []
+    for stop in STOP_WORDS_GRID:
+        X = build_tfidf(text, d.tfidf_params, stop_words=stop)[1]
+        table += alpha_rows(X, cf, seen, relevant, users, len(keys), stop, d)
+    n_val_users = int(val["user_id"].isin(users).groupby(val["user_id"]).any().sum())
+    chosen = choose(table, len(relevant), n_val_users)
+    print(f"Kitap doğrulamada seçilen: α={chosen['alpha']}, stop_words={chosen['stop_words']}")
+
+    full_train = pd.concat([train, val])
+    cf_full, users, seen, relevant = population(full_train, test)
+    cf = fit_cf(full_train, users, keys, d, cf_full)
+    X = build_tfidf(text, d.tfidf_params, stop_words=chosen["stop_words"])[1]
+    svd_items = set(cf_full["item_key"])
+    test_cf = test[test["user_id"].isin(users) & test["item_key"].isin(svd_items)]
+    u, i, r = encode(test_cf, users, keys)
+    pred = cf.svd.predict(u, i)
+    n_test_users = int(test["user_id"].isin(users).groupby(test["user_id"]).any().sum())
+    return {
+        "split": {
+            "method": "kullanıcı bazlı rastgele; test %20, doğrulama kalan train'in %10'u (SEED)",
+            "ratings": {"train": len(train), "validation": len(val), "test": len(test)},
+            "population": "seyreklik filtresi (N, M) train üzerinde kurulunca kalan SVD kullanıcıları",  # noqa: E501
+            "min_ratings_per_book": config.MIN_RATINGS_PER_BOOK,
+            "min_ratings_per_user": config.MIN_RATINGS_PER_USER,
+            "svd_users": len(users),
+            "svd_items": len(svd_items),
+            "catalog_items": len(keys),
+            "test_users_evaluated": len(relevant),
+            "test_users_excluded_no_relevant": n_test_users - len(relevant),
+            "validation_users_evaluated": chosen["users"],
+            "validation_users_excluded_no_relevant": chosen["excluded"],
+            "relevant_min_rating": d.relevant_min,
+            "rmse_ratings": len(test_cf),
+            "cold_start_folds": COLD_FOLDS,
+        },
+        "alpha": chosen["alpha"],
+        "tfidf_stop_words": chosen["stop_words"],
+        "svd_params": d.svd_params,
+        "fold_in_lambda": d.fold_in_lambda,
+        "validation": {"selection_metric": "hybrid precision@10 (warm)", "grid": table},
+        "warm": evaluate_warm(X, cf, seen, relevant, users, chosen["alpha"], len(keys), d),
+        **evaluate_cold(X, full_train, seen, relevant, users, keys, chosen["alpha"], d, cf_full),
+        "rmse": round(rmse(pred, r, d), 6),
+        "mae": round(mae(pred, r, d), 6),
+    }
+
+
+DOMAINS = {"movies": evaluate_movies, "books": evaluate_books}
+
+
+def main(argv: list[str] | None = None) -> None:
+    """python -m ml.evaluate [movies] [books]; verilmeyen alanın önceki sonucu korunur."""
+    targets = (argv if argv is not None else sys.argv[1:]) or list(DOMAINS)
+    out = config.REPORTS_DIR / "metrics.json"
+    previous = json.loads(out.read_text(encoding="utf-8"))["domain"] if out.exists() else {}
+    results = {}
+    # Küçük matris işlemlerinde (fold-in çözümü, mini-batch SGD) OpenBLAS'ın çok iş
     # parçacığı açması hızlandırmıyor, yavaşlatıyor (backend'de 188 ms -> 3 ms; Faz 2).
     with threadpool_limits(limits=1, user_api="blas"):
-        movies = evaluate_movies()
+        for name in DOMAINS:
+            if name in targets:
+                results[name] = DOMAINS[name]()
+            elif name in previous:
+                results[name] = previous[name]
     report = {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "seed": config.SEED,
-        "domain": {"movies": movies},
+        "domain": results,
     }
     config.REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-    out = config.REPORTS_DIR / "metrics.json"
     out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print_table(movies)
+    for name in targets:
+        print(f"\n===== {name} =====")
+        print_table(results[name])
     print(f"\nYazıldı: {out}")
 
 

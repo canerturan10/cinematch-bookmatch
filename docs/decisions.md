@@ -222,3 +222,66 @@ Tüm sayılar `python -m ml.evaluate` → `reports/metrics.json` çıktısıdır
   dışında **hiçbir alan değişmedi** (tüm metrikler bit düzeyinde aynı). Dosya bu yüzden yeniden
   commit edilmedi.
 
+## Faz 4 — Kitap (2026-12-13)
+
+### Veri (kullanıcı kararlarıyla)
+- **Eser kimliği, karar (c):** `work_id = sha1(normalize(core_title(title)) | normalize(author))`.
+  `core_title` parantez içlerini ("(Paperback)", "(Book 1)", "(Penguin Classics)") ve yalnızca genel
+  tür etiketi olan son alt başlığı (": A Novel", ": A Memoir", ": A Novel of Suspense", ": Stories",
+  ": Roman") soyar; "A History", "A Life" gibi ayırt edici alt başlıklar korunur. Gerekçe: ilk
+  sürümde "The Lovely Bones: A Novel" (707 puan) ve "The Lovely Bones" (47 puan) ayrı eserdi ve
+  biri diğerine öneriliyordu. Etki: 245.439 → 233.050 eser; 13.316 eser birden çok başlık
+  varyantını birleştiriyor. Rastgele 25 grup elle incelendi, hepsi aynı kitap.
+  **Bilinen sınır:** 46 eserde farklı cilt/seri numaralı parantezler birleşiyor
+  ("The Notebooks of Leonardo Da Vinci (Volume 1/2)", Harlequin seri numaraları); katalogda ihmal
+  edilebilir, kabul edildi. (b) seçeneği (tüm alt başlıkları soymak) "Seri: Cilt 2" gibi farklı
+  kitapları birleştireceği için seçilmedi.
+- **Seyreklik filtresi N=10, M=5** (`python -m ml.preprocess_books` tablosundan, kullanıcı onayı):
+  3.607 eser, 6.071 kullanıcı, 95.605 açık puan, yoğunluk %0,437. Her eserin faktörü en az 10
+  puanla öğrenilir. (N=5,M=5: 9.380 eser ama %0,187; N=10,M=10: yalnızca 2.521 kullanıcı.)
+- **Katalog dışı ISBN'ler atıldı** (Faz 1'den ertelenen karar): 108.596 puan (45.236 açık) Books.csv'de
+  olmayan ISBN'lere ait; başlık/yazar olmadan work_id üretilemez. Ayrıca 10.159 puan geçersiz ISBN'li.
+- **Katalog = en az bir açık puanlı eserler:** 129.921 eser (toplam 233.050). Hiç puanlanmamış eserin
+  popülerliği tanımsız, içeriği yalnızca başlık/yazar.
+- Aynı kullanıcının aynı eserin birden çok baskısına verdiği puanlar ortalandı (383.801 → 382.165).
+- VARSAYIM: temsilci baskı = en çok açık puanlı ISBN ("ilk geçerli ISBN" bu sıralamada ilk);
+  eser yılı = baskıların en erken geçerli yılı.
+
+### OpenLibrary (kullanıcı kararı: yalnızca SVD'deki eserler)
+- Yönerge (openlibrary.org/developers/api, /dev/docs/api/covers): kimliksiz istemci 1 istek/sn,
+  ISBN ile kapak 5 dk'da 100 istek, API ile toplu indirme yok. `search.json` ile istek başına ≤100
+  ISBN; toplam ~120 istek (önbellekli). 3.607 eserin tamamı önbellekte, 3.595 konulu. Kapaklar
+  sınırsız cover-ID adresiyle. User-Agent'ta kişisel bilgi yok.
+- Eşleştirme ISBN kesişimiyle (sorgu sahte ISBN'lerle alakasız belgeler döndürebiliyor).
+- VARSAYIM: eser açıklaması alınmadı (eser başına ayrı istek gerekir); yerine ilk cümle.
+
+### Model (yalnızca doğrulama setinde)
+- Ayrım: kullanıcı bazlı rastgele %20 test, kalanın %10'u doğrulama (`SEED`, `ml/splits.random_split`).
+  Seyreklik filtresi değerlendirmede **train üzerinde yeniden kurulur** (test filtre üyeliğini etkilemez).
+- SVD ızgarası (576 satır): seçilen `n_factors=10, lr=0.005, reg=0.1, n_epochs=30`, doğrulama RMSE
+  1,4870 (3 tohumda 1,4870–1,4877; taban μ: 1,7277). (c) öncesi veride 50 faktör seçilmişti; yeni
+  veride 50 faktör 1,4890–1,4925 verdi, fark tohum dalgalanmasından büyük olduğu için güncellendi.
+- Fold-in λ = 5 (RMSE 1,6730). Kişiselleştirmesiz (λ→∞) 1,6741: 3–5 seçimden fold-in kazancı küçük.
+- α = 0,3, stop_words = "english" (doğrulamada hybrid P@10 0,0159; None ile en iyi 0,0158).
+
+### Sonuçlar (reports/metrics.json, test; 4,004 kullanıcı, 115 ilgili öğesi olmadığı için hariç)
+  | Model | warm P@10 | warm NDCG@10 | cold_3 P@10 | cold_5 P@10 | warm kapsam@10 |
+  |---|---|---|---|---|---|
+  | popularity | 0.0018 | 0.0021 | 0.0020 | 0.0020 | 0.0001 |
+  | content_only | 0.0332 | 0.0556 | 0.0151 | 0.0184 | 0.1034 |
+  | svd_only | 0.0011 | 0.0012 | 0.0015 | 0.0014 | 0.0008 |
+  | hybrid | 0.0338 | 0.0568 | 0.0155 | 0.0187 | 0.0963 |
+- SVD test RMSE 1.5122, MAE 1.1579 (14,402 puan).
+- **Bulgu:** Filmin tersine kitapta popülerlik ve SVD çok zayıf, içerik modeli açık ara önde; hibrit
+  içerikten biraz iyi (warm P@10 0.0338 vs 0.0332). Sebep: aday kümesi ~130k eser,
+  kullanıcıların ilgili test öğelerinin çoğu SVD'deki ~2,4k eserin dışında; bunları yalnızca içerik bulabilir.
+
+### Performans ve doğruluk korumaları
+- `scoring.top_k` ve `top_neighbors` kısmi sıralamaya geçti (136k'da top_k 15 → 2 ms); tam stabil
+  sıralamayla eşdeğerliği testli, film komşuları bit düzeyinde aynı.
+- `ml/evaluate.py` alan parametresi aldı; kitap eklenince **film bölümü bit düzeyinde aynı** kaldı.
+- Kitap arama: `rapidfuzz.process.cdist` katalog satırları üzerinde paralel (1,4 sn → p95 ~0,25 sn),
+  skorlar `extract` ile birebir aynı. `/recommend/books` p95 ~40 ms.
+- Backend: `Recommender` alan bazlı (Movie/BookRecommender); kitap artefaktı yoksa kitap uçları 503.
+  Yanıtlara isteğe bağlı `isbn` alanı eklendi (§10 kapak zinciri: cover_url → OpenLibrary ISBN).
+- Arayüz: Kitap sekmesi; VARSAYIM: kitap puanı 1★ = 2 (tam yıldız kararıyla 2–10).

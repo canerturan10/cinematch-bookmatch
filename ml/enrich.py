@@ -1,8 +1,11 @@
-"""TMDB özet ve poster yolu (offline, önbellekli). Çalıştırma: python -m ml.enrich
+"""Offline, önbellekli zenginleştirme. Çalıştırma: python -m ml.enrich [movies|books]
 
-Her film için data/external/tmdb/{movie_id}.json yazılır; önbellekte olan film için tekrar
-istek atılmaz. Geçici hatalar önbelleğe YAZILMAZ, sonraki çalıştırmada yeniden denenir.
-OpenLibrary (kitap) Faz 4'te eklenir.
+- Film: TMDB özet ve poster yolu -> data/external/tmdb/{movie_id}.json
+- Kitap: OpenLibrary konular, ilk cümle ve kapak ID'si -> data/external/openlibrary/{work_id}.json
+  Yalnızca SVD'deki (seyreklik filtresinden geçen) eserler sorgulanır (Faz 4 kararı).
+
+Önbellekte olan öğe için tekrar istek atılmaz. Geçici hatalar önbelleğe YAZILMAZ, sonraki
+çalıştırmada yeniden denenir.
 
 TMDB v3 anahtarı URL'de taşındığı için hata mesajlarına URL asla yazılmaz.
 """
@@ -24,6 +27,14 @@ from dotenv import load_dotenv
 from ml import config
 
 API = "https://api.themoviedb.org/3"
+OPENLIBRARY_API = "https://openlibrary.org"
+# OpenLibrary yönergesi: kimliği belirtilmemiş istemci için 1 istek/sn; toplu sonuç için
+# search.json kullanılmalı. Kişisel iletişim bilgisi User-Agent'a konmaz (gizlilik).
+OPENLIBRARY_HEADERS = {"User-Agent": "CineMatchBookMatch/0.4 (academic project; offline cache)"}
+OPENLIBRARY_MIN_INTERVAL = 1.05  # sn
+OPENLIBRARY_BATCH_ISBNS = 100
+OPENLIBRARY_MAX_ISBNS_PER_WORK = 10
+OPENLIBRARY_MAX_SUBJECTS = 20
 WORKERS = 12
 MAX_TRIES = 4
 
@@ -135,7 +146,146 @@ def enrich_movies(client: httpx.Client, items: pd.DataFrame) -> Counter:
     return stats
 
 
-def main() -> None:
+# --- OpenLibrary (kitap) ------------------------------------------------------------
+def ol_cache_path(work: str) -> Path:
+    return config.OPENLIBRARY_CACHE / f"{work}.json"
+
+
+def match_docs(docs: list[dict], works: dict[str, list[str]]) -> dict[str, dict]:
+    """search.json belgelerini ISBN kesişimiyle eserlere eşler.
+
+    Sorgu, bizim ISBN'imizi içermeyen belgeler de döndürebilir (ör. sahte ISBN'ler); bunlar
+    yok sayılır. Bir esere birden çok belge uyarsa en çok ISBN'i örtüşen seçilir.
+    # VARSAYIM: eşitlikte daha çok konusu olan, sonra OpenLibrary anahtarı küçük olan belge.
+    """
+    owner = {isbn: w for w, isbns in works.items() for isbn in isbns}
+    best: dict[str, tuple] = {}
+    for doc in docs:
+        hits = Counter(owner[i] for i in doc.get("isbn", []) if i in owner)
+        for w, n in hits.items():
+            rank = (n, len(doc.get("subject") or []), _neg_key(doc.get("key", "")))
+            if w not in best or rank > best[w][0]:
+                best[w] = (rank, doc)
+    return {w: doc_record(doc) for w, (_, doc) in best.items()}
+
+
+def _neg_key(key: str) -> tuple:
+    return tuple(-ord(c) for c in key)
+
+
+def doc_record(doc: dict) -> dict:
+    first = doc.get("first_sentence") or [""]
+    return {
+        "status": "ok",
+        "ol_key": doc.get("key"),
+        "subjects": (doc.get("subject") or [])[:OPENLIBRARY_MAX_SUBJECTS],
+        "first_sentence": (first[0] if isinstance(first, list) else str(first)).strip(),
+        "cover_id": doc.get("cover_i"),
+    }
+
+
+def batches(works: dict[str, list[str]]):
+    """Eserleri, istek başına en fazla OPENLIBRARY_BATCH_ISBNS ISBN olacak şekilde gruplar."""
+    batch: dict[str, list[str]] = {}
+    size = 0
+    for w, isbns in works.items():
+        isbns = isbns[:OPENLIBRARY_MAX_ISBNS_PER_WORK]
+        if batch and size + len(isbns) > OPENLIBRARY_BATCH_ISBNS:
+            yield batch
+            batch, size = {}, 0
+        batch[w] = isbns
+        size += len(isbns)
+    if batch:
+        yield batch
+
+
+def write_cache(path: Path, rec: dict) -> None:
+    tmp = path.with_suffix(".tmp")  # yarım dosya önbellekte kalmasın
+    tmp.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def enrich_books(client: httpx.Client, works: dict[str, list[str]]) -> Counter:
+    config.OPENLIBRARY_CACHE.mkdir(parents=True, exist_ok=True)
+    stats: Counter = Counter()
+    todo = {w: i for w, i in works.items() if not ol_cache_path(w).exists()}
+    stats["önbellek"] = len(works) - len(todo)
+    last = 0.0
+    for n, batch in enumerate(batches(todo), 1):
+        wait = OPENLIBRARY_MIN_INTERVAL - (time.monotonic() - last)
+        if wait > 0:
+            time.sleep(wait)
+        last = time.monotonic()
+        isbns = [i for v in batch.values() for i in v]
+        q = "isbn:(" + " OR ".join(isbns) + ")"
+        try:
+            data = (
+                get_json(
+                    client,
+                    "/search.json",
+                    q=q,
+                    limit=500,
+                    fields="key,isbn,subject,first_sentence,cover_i",
+                )
+                or {}
+            )
+        except TransientError as e:
+            stats[f"hata ({e})"] += len(batch)
+            continue
+        found = match_docs(data.get("docs", []), batch)
+        for w in batch:
+            rec = found.get(w, {"status": "not_found"})
+            write_cache(ol_cache_path(w), rec)
+            stats[rec["status"]] += 1
+        if n % 10 == 0:
+            print(f"  {n} istek {dict(stats)}", flush=True)
+    return stats
+
+
+def load_openlibrary_cache() -> pd.DataFrame:
+    """Önbellek -> work_id, subjects ('; ' ile), first_sentence, cover_url."""
+    rows = []
+    for p in sorted(config.OPENLIBRARY_CACHE.glob("*.json")):
+        d = json.loads(p.read_text(encoding="utf-8"))
+        cover = d.get("cover_id")
+        rows.append(
+            {
+                "work_id": p.stem,
+                "subjects": "; ".join(d.get("subjects") or []),
+                "first_sentence": d.get("first_sentence") or "",
+                "cover_url": f"{config.OPENLIBRARY_COVER_BASE}/{cover}-M.jpg" if cover else None,
+            }
+        )
+    return pd.DataFrame(rows, columns=["work_id", "subjects", "first_sentence", "cover_url"])
+
+
+def main_books() -> None:
+    items = pd.read_parquet(config.BOOKS_DIR / "items_clean.parquet")
+    cf = items[items["in_cf"]]
+    works = dict(zip(cf["work_id"], cf["isbns"].map(list), strict=True))
+    with httpx.Client(base_url=OPENLIBRARY_API, timeout=60, headers=OPENLIBRARY_HEADERS) as c:
+        stats = enrich_books(c, works)
+    print("Sonuç:", dict(stats))
+    cache = load_openlibrary_cache()
+    cache = cache[cache["work_id"].isin(works)]
+    print(
+        f"Önbellek: {len(cache):,}/{len(works):,} eser"
+        f" | konulu: {(cache['subjects'] != '').sum():,}"
+        f" | kapaklı: {cache['cover_url'].notna().sum():,}"
+    )
+    if len(cache) < len(works):
+        sys.exit("Bazı eserler alınamadı; enrich'i yeniden çalıştırın.")
+
+
+def main(argv: list[str] | None = None) -> None:
+    target = (argv if argv is not None else sys.argv[1:]) or ["movies", "books"]
+    if "movies" in target:
+        main_movies()
+    if "books" in target and (config.BOOKS_DIR / "items_clean.parquet").exists():
+        main_books()
+
+
+def main_movies() -> None:
     items = pd.read_parquet(config.MOVIES_DIR / "items_clean.parquet")
     # utf-8-sig: Not Defteri'nin eklediği BOM anahtar adını bozmasın.
     load_dotenv(config.ROOT / ".env", encoding="utf-8-sig")

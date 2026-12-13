@@ -127,7 +127,10 @@ Belgede geçen `make <hedef>` ifadeleri `.\tasks.ps1 <hedef>` anlamına gelir.
   Örtük etkileşimler (0) en fazla popülerlik sayımında kullanılabilir.
 - ISBN normalizasyonu: büyük harf, tire ve boşluk yok, 10/13 hane + `X` kontrolü. Geçersizleri at.
 - **Baskı birleştirme:** Aynı eser farklı ISBN'lerle tekrar eder.
-  `work_id = sha1(normalize(title) + "|" + normalize(author))[:12]`.
+  `work_id = sha1(normalize(core_title(title)) + "|" + normalize(author))[:12]`.
+  `core_title` (Faz 4 kararı (c)): parantez içleri soyulur ("(Paperback)", "(Book 1)"), sondaki
+  alt başlık yalnızca genel bir tür etiketiyse soyulur (": A Novel", ": A Memoir", ": Stories").
+  "A History", "A Life" gibi ayırt edici alt başlıklar korunur.
   Puanlar `work_id` düzeyinde birleştirilir. `isbns` listesi saklanır.
   Kapak için ilk geçerli ISBN kullanılır.
 - HTML entity'lerini çöz (`&amp;` → `&`). `Year` 0 veya 2026'dan büyükse `NaN` yap.
@@ -273,6 +276,7 @@ class Recommendation(BaseModel):
     year: int | None
     subtitle: str          # film: türler, kitap: yazar
     cover_url: str | None
+    isbn: str | None = None  # kitap: kapak yedek zinciri için (§10), filmde None
     score: ScoreBreakdown
 
 class RecommendResponse(BaseModel):

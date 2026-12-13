@@ -39,6 +39,7 @@ class Recommendation(BaseModel):
     year: int | None
     subtitle: str
     cover_url: str | None
+    isbn: str | None = None  # kitap: kapak yedek zinciri için (§10)
     score: ScoreBreakdown
 
 
@@ -54,6 +55,7 @@ class ItemSummary(BaseModel):
     year: int | None
     subtitle: str
     cover_url: str | None
+    isbn: str | None = None
 
 
 class SearchHit(ItemSummary):

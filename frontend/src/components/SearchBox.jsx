@@ -3,7 +3,7 @@ import { api } from "../lib/api.js";
 import { useDebounce } from "../lib/useDebounce.js";
 import Cover from "./Cover.jsx";
 
-export default function SearchBox({ userId, selectedKeys, onSelect }) {
+export default function SearchBox({ domain, userId, selectedKeys, onSelect }) {
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState([]);
   const [open, setOpen] = useState(false);
@@ -18,7 +18,7 @@ export default function SearchBox({ userId, selectedKeys, onSelect }) {
     }
     const ctrl = new AbortController();
     api
-      .search(debounced, userId, ctrl.signal)
+      .search(debounced, domain.id, userId, ctrl.signal)
       .then((h) => {
         setHits(h);
         setError(null);
@@ -26,7 +26,7 @@ export default function SearchBox({ userId, selectedKeys, onSelect }) {
       })
       .catch((e) => e.name !== "AbortError" && setError(e.message));
     return () => ctrl.abort();
-  }, [debounced, userId]);
+  }, [debounced, userId, domain.id]);
 
   useEffect(() => {
     const close = (e) => box.current && !box.current.contains(e.target) && setOpen(false);
@@ -49,8 +49,8 @@ export default function SearchBox({ userId, selectedKeys, onSelect }) {
         onChange={(e) => setQuery(e.target.value)}
         onFocus={() => hits.length && setOpen(true)}
         onKeyDown={(e) => e.key === "Enter" && hits[0] && pick(hits[0])}
-        placeholder="Sevdiğin bir filmi ara… (ör. Matrix, Amélie)"
-        aria-label="Film ara"
+        placeholder={domain.placeholder}
+        aria-label={`${domain.label} ara`}
         className="w-full rounded-lg bg-ink-800 px-4 py-3 text-base outline-none ring-1 ring-ink-700 placeholder:text-zinc-500 focus:ring-2 focus:ring-collab"
       />
       {error && <p className="mt-1 text-sm text-collab">Arama başarısız: {error}</p>}

@@ -11,16 +11,31 @@ const MOVIES = ["movie:2571", "movie:260", "movie:1196"].map((key, i) => ({
   match: 90,
 }));
 
-function fakeBackend() {
+const BOOKS = ["book:aaa", "book:bbb", "book:ccc"].map((key, i) => ({
+  item_key: key,
+  title: ["Dune", "Emma", "Ulysses"][i],
+  year: 1965,
+  subtitle: "Author",
+  cover_url: null,
+  isbn: "0441013597",
+  match: 90,
+}));
+
+function fakeBackend({ books = true } = {}) {
   const db = [];
   const calls = [];
   const json = (body) => Promise.resolve({ ok: true, json: () => Promise.resolve(body) });
   const fetch = vi.fn((url, opts = {}) => {
     const { pathname, searchParams } = new URL(url);
     calls.push(`${opts.method ?? "GET"} ${pathname}`);
+    if (pathname === "/health") {
+      return json({ status: "ok", models: { movies: {}, ...(books && { books: {} }) } });
+    }
     if (pathname === "/search") {
       const q = searchParams.get("q").toLowerCase();
-      return json(MOVIES.filter((m) => m.title.toLowerCase().includes(q)));
+      calls.push(`search type=${searchParams.get("type")}`);
+      const pool = searchParams.get("type") === "book" ? BOOKS : MOVIES;
+      return json(pool.filter((m) => m.title.toLowerCase().includes(q)));
     }
     if (pathname === "/interact" && opts.method === "DELETE") {
       const key = searchParams.get("item_key");
@@ -35,9 +50,10 @@ function fakeBackend() {
       return json(row);
     }
     if (pathname.startsWith("/history/")) {
-      return json({ items: db.map((r) => ({ ...r, item: MOVIES.find((m) => m.item_key === r.item_key) })) });
+      const all = [...MOVIES, ...BOOKS];
+      return json({ items: db.map((r) => ({ ...r, item: all.find((m) => m.item_key === r.item_key) })) });
     }
-    if (pathname === "/recommend/movies") {
+    if (pathname === "/recommend/movies" || pathname === "/recommend/books") {
       const score = { hybrid: 0.5, cb_score: 0.4, cf_score: 0.6, cf_source: "fold_in",
         alpha_effective: 0.24, content_share: 0.7, collab_share: 0.3 };
       return json({ strategy: "cold_start", model_version: "movies@test",
@@ -59,13 +75,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function pick(title) {
-  const input = screen.getByLabelText("Film ara");
+async function pick(title, label = "Film ara") {
+  const input = screen.getByLabelText(label);
   fireEvent.change(input, { target: { value: title } });
   const option = await screen.findByRole("button", { name: new RegExp(title) }, { timeout: 2000 });
   fireEvent.click(option);
-  await waitFor(() => expect(backend.db.some((r) => r.item_key && r.kind === "select" &&
-    MOVIES.find((m) => m.title === title).item_key === r.item_key)).toBe(true));
+  const key = [...MOVIES, ...BOOKS].find((m) => m.title === title).item_key;
+  await waitFor(() =>
+    expect(backend.db.some((r) => r.kind === "select" && r.item_key === key)).toBe(true),
+  );
 }
 
 it("her seçim /interact ile kaydedilir, öneriler 3. seçimde gelir (Faz 3 kriteri)", async () => {
@@ -112,4 +130,31 @@ it("seçimi kaldırma DB'den siler ve 3'ün altına düşünce öneriler kaybolu
   expect(backend.calls).toContain("DELETE /interact");
   expect(backend.db.map((r) => r.item_key)).not.toContain("movie:260");
   expect(screen.queryByText("Toy Story")).toBeNull();
+});
+
+it("Kitap sekmesi: type=book arama, /recommend/books, 4★ = 8/10", async () => {
+  render(<App />);
+  const tab = await screen.findByRole("button", { name: "Kitap" });
+  await waitFor(() => expect(tab.disabled).toBe(false));
+  fireEvent.click(tab);
+  await screen.findByText(/3 kitap daha seç/);
+  await pick("Dune", "Kitap ara");
+  await pick("Emma", "Kitap ara");
+  await pick("Ulysses", "Kitap ara");
+  await screen.findByText("Toy Story");
+  expect(backend.calls).toContain("search type=book");
+  expect(backend.calls).toContain("POST /recommend/books");
+  expect(backend.calls).not.toContain("POST /recommend/movies");
+
+  fireEvent.click(screen.getAllByRole("radio", { name: "4 yıldız" })[0]);
+  await waitFor(() => expect(backend.db[0]).toMatchObject({ kind: "rating", rating: 8 }));
+});
+
+it("kitap modeli yoksa Kitap sekmesi kapalı", async () => {
+  backend = fakeBackend({ books: false });
+  vi.stubGlobal("fetch", backend.fetch);
+  render(<App />);
+  const tab = screen.getByRole("button", { name: /Kitap/ });
+  await waitFor(() => expect(backend.calls).toContain("GET /health"));
+  await waitFor(() => expect(tab.disabled).toBe(true));
 });
