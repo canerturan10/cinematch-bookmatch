@@ -14,6 +14,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from threadpoolctl import threadpool_limits
 
 from backend.database import Database
@@ -44,12 +45,15 @@ def create_app(
     db_path: Path = config.DB_PATH,
     metrics_path: Path = config.REPORTS_DIR / "metrics.json",
     books_dir: Path | None = config.BOOKS_DIR,
+    covers_dir: Path = config.COVERS_DIR,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         models: dict[str, Recommender] = {"movies": MovieRecommender(movies_dir)}
         if books_dir is not None and (Path(books_dir) / "meta.json").exists():
             models["books"] = BookRecommender(books_dir)
+        for name, m in models.items():
+            m.use_local_covers(Path(covers_dir) / name, f"/covers/{name}")
         app.state.models = models
         app.state.search = {"movies": TitleSearch(models["movies"].items)}
         if "books" in models:
@@ -64,13 +68,16 @@ def create_app(
         with threadpool_limits(limits=1, user_api="blas"):
             yield
 
-    app = FastAPI(title="CineMatch & BookMatch", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="CineMatch & BookMatch", version="0.5.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=CORS_ORIGINS,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    # Offline demo (§10): `.\tasks.ps1 covers` ile indirilen kapaklar.
+    app.mount("/covers", StaticFiles(directory=covers_dir, check_dir=False), name="covers")
 
     def model(request: Request, name: str) -> Recommender:
         m = request.app.state.models.get(name)

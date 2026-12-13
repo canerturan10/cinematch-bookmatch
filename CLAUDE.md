@@ -85,9 +85,12 @@ Backend ve `evaluate.py` aynı fonksiyonları çağırır. Değerlendirilen mode
 .\tasks.ps1 preprocess  # python -m ml.preprocess_movies; python -m ml.preprocess_books
 .\tasks.ps1 enrich      # python -m ml.enrich   (internet gerekir, önbelleğe yazar; tekrar çalışınca önbellekten okur)
 .\tasks.ps1 train       # python -m ml.train_movies; python -m ml.train_books
+.\tasks.ps1 covers      # python -m ml.enrich covers (eğitimden sonra; offline demo kapakları, §10)
 .\tasks.ps1 evaluate    # python -m ml.evaluate  -> reports/metrics.json
 .\tasks.ps1 api         # uvicorn backend.main:app --reload --port 8000
 .\tasks.ps1 web         # cd frontend; npm run dev
+.\tasks.ps1 demo        # sunum: derlenmiş arayüz + backend, internet gerekmez
+.\tasks.ps1 rehearse    # offline demo provası: ağ kesikken uçtan uca akış (§10)
 .\tasks.ps1 test        # pytest -q
 .\tasks.ps1 lint        # ruff check + ruff format --check
 ```
@@ -331,7 +334,9 @@ CREATE TABLE IF NOT EXISTS searches (
 - **Kapak yedek zinciri:** `cover_url` → OpenLibrary (`covers.openlibrary.org/b/isbn/{isbn}-M.jpg`) → yerel yer tutucu görsel.
   Kullanılan Book-Crossing varyantında kapak bağlantısı yok; boş görsel asla gösterilmez.
 - **Jüri modu:** Ayrı bir sekme. `/metrics` verisinden karşılaştırma tablosu ve grafik, hibrit formülün kısa açıklaması ve cold-start akışının anlatımı yer alır.
-- **Offline demo:** Sunumda internet olmayabilir. `make enrich` ile kapaklar `data/external/covers/` altına indirilir ve backend bunları statik dosya olarak sunar.
+- **Offline demo:** Sunumda internet olmayabilir. `make covers` ile kapaklar `data/external/covers/` altına indirilir ve backend bunları `/covers` altında statik dosya olarak sunar; kapağı yerelde olan öğenin `cover_url`'ü `/covers/...` olur.
+  Filmde tüm posterler, kitapta yalnızca küçük bir demo kümesi indirilir (OpenLibrary kapak API'si toplu indirmeye kapalıdır, bkz. decisions.md Faz 5). Diğer kitaplar yer tutucuya düşer.
+- **Kaynak bildirimi:** TMDB'nin zorunlu tuttuğu cümle sayfanın altında kalır.
 
 ## 11. Fazlar ve durum
 
@@ -345,7 +350,7 @@ Sıra dikeydir: önce film uçtan uca çalışır hale gelir, sonra kitap aynı 
 | 2 | Backend (yalnızca film uç noktaları), SQLite şeması, arama | Swagger'da tüm film uç noktaları 200 dönüyor. p95 < 200 ms testi geçti | ☑ |
 | 3 | Frontend (film sekmesi + geçmiş paneli) | 3 seçimde öneriler güncelleniyor ve DB'ye yazılıyor | ☑ |
 | 4 | Kitap: `preprocess_books` (0 ayrımı, ISBN/work birleştirme, N/M deneyi), `enrich` (OpenLibrary), eğitim, değerlendirme, uç noktalar, arayüz sekmesi | Kitap için 1a–3 kriterlerinin tamamı | ☑ |
-| 5 | Jüri modu, offline demo provası, README | İnternet kapalıyken uçtan uca demo çalışıyor | ☐ |
+| 5 | Jüri modu, offline demo provası, README | İnternet kapalıyken uçtan uca demo çalışıyor | ☑ |
 
 ## 12. Yasaklar
 

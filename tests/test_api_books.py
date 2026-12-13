@@ -165,3 +165,20 @@ def test_items_parquet_not_reread(client, monkeypatch):
     monkeypatch.setattr(pd, "read_parquet", lambda *a, **k: (_ for _ in ()).throw(AssertionError))
     client.get("/search", params={"q": "dune", "type": "book"})
     recommend(client, new_user())
+
+
+@pytest.mark.parametrize(
+    "query,title,author",
+    [
+        ("dune", "Dune", "Frank Herbert"),  # eskiden hiç gelmiyordu (uzun başlık cezası)
+        ("hobbit", "The Hobbit", "Tolkien"),  # eskiden 1 puanlı "Hobbit" ilk sıradaydı
+        ("emma", "Emma", "Jane Austen"),  # başlık, yazarı Emma olan kitabın önünde
+        ("1984", "1984", "George Orwell"),
+        ("mockingbird", "To Kill a Mockingbird", "Harper Lee"),
+        ("harry pot", "Harry Potter", "Rowling"),  # yazarken arama
+        ("da vnci code", "The Da Vinci Code", "Dan Brown"),  # yazım hatası
+    ],
+)
+def test_search_puts_well_known_book_first(client, query, title, author):
+    top = client.get("/search", params={"q": query, "type": "book"}).json()[0]
+    assert top["title"].startswith(title) and author.lower() in top["subtitle"].lower()

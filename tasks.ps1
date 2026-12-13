@@ -8,7 +8,7 @@
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("help", "setup", "inspect", "preprocess", "enrich", "train", "evaluate", "api", "web", "test", "lint")]
+    [ValidateSet("help", "setup", "inspect", "preprocess", "enrich", "train", "covers", "evaluate", "api", "web", "demo", "rehearse", "test", "lint")]
     [string]$Task = "help"
 )
 
@@ -34,7 +34,7 @@ Push-Location $Root
 try {
     switch ($Task) {
         "help" {
-            Write-Output "Görevler: setup, inspect, preprocess, enrich, train, evaluate, api, web, test, lint"
+            Write-Output "Görevler: setup, inspect, preprocess, enrich, train, covers, evaluate, api, web, demo, rehearse, test, lint"
         }
         "setup" {
             if (-not $Py) {
@@ -58,9 +58,34 @@ try {
         "preprocess" { Invoke-Py -m ml.preprocess_movies; if (Test-Path "ml\preprocess_books.py") { Invoke-Py -m ml.preprocess_books } }
         "enrich"     { Invoke-Py -m ml.enrich }
         "train"      { Invoke-Py -m ml.train_movies; if (Test-Path "ml\train_books.py") { Invoke-Py -m ml.train_books } }
+        "covers"     { Invoke-Py -m ml.enrich covers }
         "evaluate"   { Invoke-Py -m ml.evaluate }
         "api"        { Invoke-Py -m uvicorn backend.main:app --reload --port 8000 }
         "web"        { Push-Location (Join-Path $Root "frontend"); try { npm run dev } finally { Pop-Location } }
+        "demo"       {
+            # Sunum: derlenmiş arayüz + --reload'suz backend; internet gerekmez. Ctrl+C ikisini de kapatır.
+            if (-not $Py) { throw ".venv bulunamadı. Önce: .\tasks.ps1 setup" }
+            $api = Start-Process $Py "-m uvicorn backend.main:app --port 8000" -WorkingDirectory $Root -NoNewWindow -PassThru
+            Push-Location (Join-Path $Root "frontend")
+            try {
+                npm run build
+                if ($LASTEXITCODE -ne 0) { throw "Arayüz derlenemedi" }
+                Write-Output "Hazır olunca: http://localhost:5173 (model yüklemesi birkaç saniye sürer)"
+                npm run preview
+            } finally {
+                Pop-Location
+                if (-not $api.HasExited) { Stop-Process -Id $api.Id -Force }
+            }
+        }
+        "rehearse"   {
+            Push-Location (Join-Path $Root "frontend")
+            try {
+                npm run build
+                if ($LASTEXITCODE -ne 0) { throw "Arayüz derlenemedi" }
+                npm run rehearse
+                if ($LASTEXITCODE -ne 0) { throw "Offline demo provası başarısız" }
+            } finally { Pop-Location }
+        }
         "test"       {
             Invoke-Py -m pytest -q
             if (Test-Path (Join-Path $Root "frontend\node_modules")) {

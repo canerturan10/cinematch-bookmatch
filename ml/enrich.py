@@ -1,8 +1,10 @@
-"""Offline, önbellekli zenginleştirme. Çalıştırma: python -m ml.enrich [movies|books]
+"""Offline, önbellekli zenginleştirme. Çalıştırma: python -m ml.enrich [movies|books|covers]
 
 - Film: TMDB özet ve poster yolu -> data/external/tmdb/{movie_id}.json
 - Kitap: OpenLibrary konular, ilk cümle ve kapak ID'si -> data/external/openlibrary/{work_id}.json
   Yalnızca SVD'deki (seyreklik filtresinden geçen) eserler sorgulanır (Faz 4 kararı).
+- Kapaklar (offline demo): data/external/covers/{movies|books}/. Filmde hepsi; kitapta yalnızca
+  küçük bir demo kümesi, çünkü OpenLibrary kapak API'si toplu indirmeye kapalıdır.
 
 Önbellekte olan öğe için tekrar istek atılmaz. Geçici hatalar önbelleğe YAZILMAZ, sonraki
 çalıştırmada yeniden denenir.
@@ -12,6 +14,7 @@ TMDB v3 anahtarı URL'de taşındığı için hata mesajlarına URL asla yazılm
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import sys
@@ -21,6 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
+import numpy as np
 import pandas as pd
 from dotenv import load_dotenv
 
@@ -36,6 +40,8 @@ OPENLIBRARY_BATCH_ISBNS = 100
 OPENLIBRARY_MAX_ISBNS_PER_WORK = 10
 OPENLIBRARY_MAX_SUBJECTS = 20
 WORKERS = 12
+COVER_WORKERS = 6
+DEMO_RECOMMENDATIONS = 20  # arayüzün istediği öneri sayısı
 MAX_TRIES = 4
 
 
@@ -54,6 +60,12 @@ def make_client(key: str, **kw) -> httpx.Client:
 
 def get_json(client: httpx.Client, path: str, **params) -> dict | None:
     """200 -> dict, 404 -> None, diğer -> TransientError."""
+    r = get_response(client, path, **params)
+    return None if r is None else r.json()
+
+
+def get_response(client: httpx.Client, path: str, **params) -> httpx.Response | None:
+    """200 -> yanıt, 404 -> None, diğer -> TransientError (yeniden denemelerden sonra)."""
     reason = ""
     for attempt in range(MAX_TRIES):
         wait = 2.0**attempt
@@ -63,7 +75,7 @@ def get_json(client: httpx.Client, path: str, **params) -> dict | None:
             reason = type(e).__name__
         else:
             if r.status_code == 200:
-                return r.json()
+                return r
             if r.status_code == 404:
                 return None
             reason = f"HTTP {r.status_code}"
@@ -277,8 +289,76 @@ def main_books() -> None:
         sys.exit("Bazı eserler alınamadı; enrich'i yeniden çalıştırın.")
 
 
+# --- Offline demo kapakları (§10) ---------------------------------------------------
+def download_cover(client: httpx.Client, url: str, path: Path) -> str:
+    if path.exists():
+        return "önbellek"
+    try:
+        r = get_response(client, url)
+    except TransientError as e:
+        return f"hata ({e})"
+    if r is None or not r.content.startswith(b"\xff\xd8"):  # yalnızca gerçek JPEG saklanır
+        return "kapak yok"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(r.content)
+    tmp.replace(path)
+    return "ok"
+
+
+def demo_books() -> pd.DataFrame:
+    """Kapağı indirilecek kitaplar: en çok puanlananlar, demo kitapları, komşuları ve demo
+    kitaplarından herhangi üçü seçilince sunulan öneriler."""
+    from backend.recommender import BookRecommender  # yalnızca burada: sunulan listenin aynısı
+
+    d = config.BOOKS_DIR
+    items = pd.read_parquet(d / "items.parquet", columns=["item_key", "rating_count", "cover_url"])
+    seeds = np.flatnonzero(items["item_key"].isin(config.DEMO_BOOK_SEEDS))
+    with np.load(d / "neighbors.npz") as z:
+        near = z["indices"][seeds, : config.DEMO_BOOK_NEIGHBORS].ravel()
+    top = items["rating_count"].nlargest(config.DEMO_BOOK_POPULAR).index
+    model = BookRecommender(d)
+    shown = {
+        s.index
+        for trio in itertools.combinations(seeds.tolist(), 3)
+        for s in model.recommend([(i, model.default_like) for i in trio], DEMO_RECOMMENDATIONS)[0]
+    }
+    chosen = items.loc[sorted({*seeds.tolist(), *near[near >= 0].tolist(), *top, *shown})]
+    return chosen[chosen["cover_url"].notna()]
+
+
+def main_covers() -> None:
+    movies = pd.read_parquet(config.MOVIES_DIR / "items.parquet", columns=["item_key", "cover_url"])
+    movies = movies[movies["cover_url"].notna()]
+    jobs = {"movies": movies, "books": demo_books()}
+    failed = 0
+    for name, df in jobs.items():
+        out = config.COVERS_DIR / name
+        out.mkdir(parents=True, exist_ok=True)
+        todo = [
+            (u, out / f"{k.split(':')[1]}.jpg") for k, u in df[["item_key", "cover_url"]].values
+        ]
+        stats: Counter = Counter()
+        # TMDB anahtarı görsel isteklerine eklenmez; görseller anahtarsızdır.
+        with httpx.Client(timeout=30, headers=OPENLIBRARY_HEADERS, follow_redirects=True) as c:
+            if name == "movies":
+                with ThreadPoolExecutor(COVER_WORKERS) as pool:
+                    stats.update(pool.map(lambda j: download_cover(c, *j), todo))
+            else:
+                for url, path in todo:
+                    status = download_cover(c, url, path)
+                    stats[status] += 1
+                    if status != "önbellek":
+                        time.sleep(OPENLIBRARY_MIN_INTERVAL)
+        failed += sum(n for s, n in stats.items() if s.startswith("hata"))
+        print(f"Kapaklar ({name}): {dict(stats)}", flush=True)
+    if failed:
+        sys.exit(f"{failed} kapak alınamadı; enrich covers'ı yeniden çalıştırın.")
+
+
 def main(argv: list[str] | None = None) -> None:
     target = (argv if argv is not None else sys.argv[1:]) or ["movies", "books"]
+    if "covers" in target:  # eğitimden sonra: items.parquet ve neighbors.npz gerekir
+        main_covers()
     if "movies" in target:
         main_movies()
     if "books" in target and (config.BOOKS_DIR / "items_clean.parquet").exists():

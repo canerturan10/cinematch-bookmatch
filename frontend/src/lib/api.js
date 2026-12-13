@@ -34,6 +34,7 @@ async function request(path, { method = "GET", body, signal } = {}) {
 
 export const api = {
   health: () => request("/health"),
+  metrics: () => request("/metrics"),
   search: (q, type, userId, signal) =>
     request(`/search?${new URLSearchParams({ q, type, limit: "8", user_id: userId })}`, {
       signal,

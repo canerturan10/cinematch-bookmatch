@@ -102,6 +102,16 @@ class Recommender:
     def index_of(self, item_key: str) -> int | None:
         return self.key_to_index.get(item_key)
 
+    def use_local_covers(self, directory: Path, url_prefix: str) -> int:
+        """İndirilmiş kapağı olan öğelerin cover_url'ünü yerel adrese çevirir (§10, offline demo).
+        Klasör yalnızca başlangıçta bir kez taranır. Dönen: yerel kapaklı öğe sayısı."""
+        found = 0
+        for p in Path(directory).glob("*.jpg"):
+            if (i := self.index_of(self.prefix + p.stem)) is not None:
+                self._summaries[i]["cover_url"] = f"{url_prefix}/{p.name}"
+                found += 1
+        return found
+
     def summary(self, index: int) -> dict:
         return self._summaries[index]
 

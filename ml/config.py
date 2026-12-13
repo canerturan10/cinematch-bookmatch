@@ -27,6 +27,21 @@ BOOKCROSSING_RAW = RAW_DIR / "book-crossing"
 TMDB_CACHE = EXTERNAL_DIR / "tmdb"
 TMDB_POSTER_BASE = "https://image.tmdb.org/t/p/w342"
 
+# --- Offline demo kapakları (§10) ----------------------------------------------
+COVERS_DIR = EXTERNAL_DIR / "covers"  # {movies|books}/{item_key'in kimlik kısmı}.jpg
+# OpenLibrary kapak API'si toplu indirmeye kapalıdır; kitapta yalnızca küçük bir demo kümesi
+# indirilir: en çok puanlanan eserler, aşağıdaki demo kitapları, komşuları ve önerileri.
+DEMO_BOOK_POPULAR = 300
+DEMO_BOOK_NEIGHBORS = 30
+DEMO_BOOK_SEEDS = (
+    "book:23a6d7722111",  # The Da Vinci Code
+    "book:d7c7aadbf6b8",  # The Lovely Bones
+    "book:baf7f39b5b90",  # Harry Potter and the Sorcerer's Stone
+    "book:4ee306cd709a",  # The Hobbit
+    "book:bbc8712f0518",  # Pride and Prejudice
+    "book:3a00cc89a456",  # To Kill a Mockingbird
+)
+
 # --- Ham dosya formatları (Faz 0'da doğrulandı, bkz. CLAUDE.md §5.1) -------
 MOVIELENS_FILES = {
     "movies": "movies.csv",

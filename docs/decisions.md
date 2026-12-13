@@ -308,3 +308,35 @@ değiştiği için kitap artefaktları yeniden üretildi ve sunulan sıralama da
 - Backend: `Recommender` alan bazlı (Movie/BookRecommender); kitap artefaktı yoksa kitap uçları 503.
   Yanıtlara isteğe bağlı `isbn` alanı eklendi (§10 kapak zinciri: cover_url → OpenLibrary ISBN).
 - Arayüz: Kitap sekmesi; VARSAYIM: kitap puanı 1★ = 2 (tam yıldız kararıyla 2–10).
+
+## Faz 5 — Jüri modu, offline demo, README (2026-12-13)
+
+- **Jüri modu:** Ayrı sekme. Bütün sayılar `/metrics`'ten gelir; arayüzde metrik hesaplanmaz, özet cümlesi de
+  ölçümden türetilir (model adı ya da sonuç sabit yazılmaz). Hibrit ile güçlü bileşeni arasındaki fark %5'ten
+  küçükse "başa baş" denir. VARSAYIM: %5 bir anlatım eşiğidir, anlamlılık testi değildir.
+- **Kapaklar (`.\tasks.ps1 covers`):** Eğitimden sonra çalışır (`items.parquet`, `neighbors.npz` gerekir), bu yüzden
+  `enrich`'ten ayrı komuttur. Film: 9.720 posterin tamamı (460 MB, git'e girmez).
+- **Kitap kapaklarında sınırlama:** OpenLibrary kapak API'si taranmamasını ve toplu indirme için
+  kullanılmamasını istiyor (openlibrary.org/dev/docs/api/covers). Bu yüzden 3.609 kapağın tamamı yerine 408
+  kapaklık demo kümesi ~1 istek/sn ile indirildi: en çok puanlanan 300 eser, 6 demo kitabı, bunların ilk 30
+  komşusundan ve herhangi üçü seçilince sunulan önerilerden kapak adresi olanlar. Komşuların çoğunun
+  kapak adresi yoktur (yalnızca SVD'deki eserler zenginleştirildi); internetsizken yer tutucu görünür.
+- **TMDB kaynak bildirimi:** Zorunlu cümle sayfa altında ve README'de. Onaylı logo ("blue short")
+  themoviedb.org/about/logos-attribution'dan değiştirilmeden alındı (`frontend/public/tmdb.svg`).
+- **Offline prova (`.\tasks.ps1 rehearse`):** `frontend/scripts/offline-demo.mjs`. Ağ iki tarafta da kesilir:
+  tarayıcıda localhost dışı ad çözümlemesi, backend'de loopback dışı soketler. Edge/Chrome ve Node'un
+  yerleşik WebSocket'i kullanılır, yeni bağımlılık yoktur. Bilgisayarın ağ bağdaştırıcısı kapatılmadı.
+- **Arama düzeltmesi:** Prova, aramada gerçek bir hatayı ortaya çıkardı: "dune" Frank Herbert'in kitabını hiç
+  getirmiyor, "hobbit" ve "emma" tek puanlı baskıları öne koyuyordu. Sebep: WRatio'nun uzun başlık
+  cezası ve 50 adaylık kesimin popülerliğe bakmaması. Artık önce sorgunun bütün sözcüklerini içeren
+  öğeler gelir; sıra `log10(1 + puan sayısı)` + başlık eşleşmesi ek puanıdır (tam 1,5, başlangıç 1,0,
+  başlıkta 0,5). Yazım hatalı sorgular eskisi gibi bulanık skorla bulunur. VARSAYIM: ek puanlar elle
+  seçildi, örnek sorgularla sınandı. Öneri modeli ve metrikler etkilenmez.
+- **Sunum:** `.\tasks.ps1 demo` derlenmiş arayüzü ve `--reload`'suz backend'i birlikte açar.
+
+### ml-denetci kapanış denetimi (Faz 5)
+- Kritik bulgu yok: skorlama, artefaktlar ve `metrics.json` değişmedi; TMDB anahtarı kapak isteklerine eklenmiyor.
+- Düzeltilenler: jüri moduna kitapta kimlerin ölçüldüğü, RMSE'nin kapsamı, 3/5 seçim senaryosunun gerçek
+  geçmişten kurulduğu, SVD satırındaki popülerlik yedeği ve α'nın kesin optimum olmadığı (en iyinin %10
+  yakınındaki aralık ölçümden hesaplanır) eklendi. README'deki yerel kapak ifadesi düzeltildi.
+- Aramada "the" gibi yaygın sözcükler 0,5 sn'yi geçiyordu; sonucu değiştirmeyen bir ön elemeyle ~0,2 sn'ye indi.

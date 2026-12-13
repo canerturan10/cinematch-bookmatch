@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../App.jsx";
+import REPORT from "../../../reports/metrics.json";
 
 const MOVIES = ["movie:2571", "movie:260", "movie:1196"].map((key, i) => ({
   item_key: key,
@@ -31,6 +32,7 @@ function fakeBackend({ books = true } = {}) {
     if (pathname === "/health") {
       return json({ status: "ok", models: { movies: {}, ...(books && { books: {} }) } });
     }
+    if (pathname === "/metrics") return json(REPORT);
     if (pathname === "/search") {
       const q = searchParams.get("q").toLowerCase();
       calls.push(`search type=${searchParams.get("type")}`);
@@ -157,4 +159,41 @@ it("kitap modeli yoksa Kitap sekmesi kapalı", async () => {
   const tab = screen.getByRole("button", { name: /Kitap/ });
   await waitFor(() => expect(backend.calls).toContain("GET /health"));
   await waitFor(() => expect(tab.disabled).toBe(true));
+});
+
+it("jüri modu: /metrics tablosu, grafik, formül ve cold-start anlatımı", async () => {
+  render(<App />);
+  expect(backend.calls).not.toContain("GET /metrics");
+  fireEvent.click(screen.getByRole("button", { name: "Jüri modu" }));
+  await screen.findByText("Model karşılaştırması");
+  expect(screen.queryByLabelText("Film ara")).toBeNull();
+
+  // Tablo ve grafik gerçek ölçümlerle birebir aynı.
+  const tr = (v) => v.toLocaleString("tr-TR", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  const row = (name) => screen.getByRole("rowheader", { name }).closest("tr").textContent;
+  const movies = REPORT.domain.movies;
+  for (const v of Object.values(movies.warm.hybrid)) expect(row("Hibrit")).toContain(tr(v));
+  expect(screen.getByTestId("bars-cold_start_3").textContent).toContain(
+    tr(movies.cold_start_3.popularity["precision@10"]),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "3 seçim" }));
+  expect(row("SVD")).toContain(tr(movies.cold_start_3.svd_only["ndcg@10"]));
+
+  fireEvent.click(screen.getByRole("button", { name: "NDCG@10" }));
+  expect(screen.getByTestId("bars-warm").textContent).toContain(tr(movies.warm.hybrid["ndcg@10"]));
+
+  // Alan değişince sayılar kitabınkiler olur ("Kitap": üst sekme ve veri kümesi düğmesi).
+  fireEvent.click(screen.getAllByRole("button", { name: "Kitap" }).at(-1));
+  expect(row("Hibrit")).toContain(tr(REPORT.domain.books.cold_start_3.hybrid["precision@10"]));
+  expect(screen.getByText("Hibrit skor nasıl hesaplanır?")).toBeTruthy();
+  expect(screen.getByText("Yeni kullanıcı (cold-start) akışı")).toBeTruthy();
+
+  fireEvent.click(screen.getAllByRole("button", { name: "Film" })[0]);
+  expect(screen.getByLabelText("Film ara")).toBeTruthy();
+});
+
+it("TMDB kaynak bildirimi ve logosu görünür", () => {
+  render(<App />);
+  expect(screen.getByText(/uses the TMDB API but is not endorsed or certified by TMDB/)).toBeTruthy();
+  expect(screen.getByAltText("TMDB").getAttribute("src")).toBe("/tmdb.svg");
 });

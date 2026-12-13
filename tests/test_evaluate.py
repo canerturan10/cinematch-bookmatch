@@ -333,3 +333,22 @@ def test_book_metrics_match_config():
     assert books["split"]["min_ratings_per_book"] == config.MIN_RATINGS_PER_BOOK
     split = books["split"]
     assert 0 < split["relevant_pairs_outside_catalog"] < split["relevant_pairs"]
+
+
+def test_readme_table_matches_metrics():
+    """README'deki sonuç tablosu evaluate çıktısından kopuk kalmasın (§2.7)."""
+    domains = json.loads(METRICS.read_text(encoding="utf-8"))["domain"]
+    readme = (config.ROOT / "README.md").read_text(encoding="utf-8")
+    labels = {
+        "popularity": "Popülerlik",
+        "content_only": "İçerik",
+        "svd_only": "SVD",
+        "hybrid": "Hibrit",
+    }
+    for model, label in labels.items():
+        cells = [
+            f"{domains[d][s][model]['precision@10']:.4f}".replace(".", ",")
+            for d in ("movies", "books")
+            for s in ("warm", "cold_start_3", "cold_start_5")
+        ]
+        assert f"| {label} | " + " | ".join(cells) + " |" in readme
